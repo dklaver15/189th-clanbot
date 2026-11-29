@@ -524,19 +524,25 @@ public sealed partial class VideoRepostHandler
     /// </summary>
     private async Task<int> MarkOriginalDeletedAsync(ulong originalMessageId)
     {
-        IReadOnlyList<(ulong ChannelId, ulong MessageId)> replies;
+        OriginalDeletedResult result;
         using (var scope = _services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-            replies = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, originalMessageId);
+            result = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, originalMessageId);
         }
 
-        foreach (var (channelId, messageId) in replies)
+        foreach (var file in result.QueuedFiles)
+        {
+            try { File.Delete(file); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Could not delete queued clip file {Path}", file); }
+        }
+
+        foreach (var (channelId, messageId) in result.Replies)
         {
             if (await FetchMessageAsync(channelId, messageId) is IUserMessage reply)
                 await WithdrawOrRedrawAsync(reply);
         }
-        return replies.Count;
+        return result.Replies.Count;
     }
 
     /// <summary>

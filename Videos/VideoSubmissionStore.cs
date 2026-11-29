@@ -10,6 +10,10 @@ namespace ClanGuardBot.Services;
 /// deletion) can't both apply: SQLite runs writes one at a time, and the loser
 /// matches 0 rows.
 /// </summary>
+/// <summary>What <see cref="VideoSubmissionStore.MarkOriginalDeletedAsync"/> changed: replies to withdraw or redraw, and queued clip files to delete.</summary>
+internal sealed record OriginalDeletedResult(
+    IReadOnlyList<(ulong ChannelId, ulong MessageId)> Replies, IReadOnlyList<string> QueuedFiles);
+
 internal static class VideoSubmissionStore
 {
     private const int MaxErrorLength = 500;
@@ -48,26 +52,40 @@ internal static class VideoSubmissionStore
 
     /// <summary>
     /// The member's post <paramref name="originalMessageId"/> is gone: marks its
-    /// videos that are still Pending as OriginalDeleted. Uploading and Uploaded
-    /// videos, and old reposts (no OriginalChannelId), are left alone. Returns the
-    /// bot replies (channel, message) to withdraw or redraw.
+    /// videos that are still Pending, or Queued and not mid-upload, as OriginalDeleted.
+    /// Queued ones leave the queue (the rest is renumbered) and their files come back
+    /// in <see cref="OriginalDeletedResult.QueuedFiles"/> for the caller to delete.
+    /// Uploading, Uploaded and locked Queued videos, and old reposts (no
+    /// OriginalChannelId), are left alone. Replies are the bot messages (channel,
+    /// message) to withdraw or redraw.
     /// </summary>
-    public static async Task<IReadOnlyList<(ulong ChannelId, ulong MessageId)>> MarkOriginalDeletedAsync(
+    public static async Task<OriginalDeletedResult> MarkOriginalDeletedAsync(
         BotDbContext db, ulong originalMessageId)
     {
-        var pending = db.VideoSubmissions.Where(v =>
+        var affected = db.VideoSubmissions.Where(v =>
             v.OriginalMessageId == originalMessageId
             && v.OriginalChannelId != null
-            && v.Status == VideoSubmissionStatus.Pending);
+            && (v.Status == VideoSubmissionStatus.Pending
+                || (v.Status == VideoSubmissionStatus.Queued && v.SlotUploadStartedUtc == null)));
 
-        var replies = await pending
+        var replies = await affected
             .Select(v => new { v.ChannelId, v.MessageId })
             .Distinct()
             .ToListAsync();
-        if (replies.Count == 0) return [];
+        if (replies.Count == 0) return new OriginalDeletedResult([], []);
 
-        await pending.ExecuteUpdateAsync(s => s.SetProperty(v => v.Status, VideoSubmissionStatus.OriginalDeleted));
-        return replies.Select(r => (r.ChannelId, r.MessageId)).ToList();
+        var queuedIds = await affected
+            .Where(v => v.Status == VideoSubmissionStatus.Queued)
+            .Select(v => v.Id)
+            .ToListAsync();
+
+        var files = new List<string>();
+        foreach (var id in queuedIds)
+            if (await VideoQueueStore.RemoveAsync(db, id, VideoSubmissionStatus.OriginalDeleted) is { } file)
+                files.Add(file);
+
+        await affected.ExecuteUpdateAsync(s => s.SetProperty(v => v.Status, VideoSubmissionStatus.OriginalDeleted));
+        return new OriginalDeletedResult(replies.Select(r => (r.ChannelId, r.MessageId)).ToList(), files);
     }
 
     /// <summary>

@@ -145,7 +145,7 @@ public class VideoSubmissionStoreTests
 
         IReadOnlyList<(ulong ChannelId, ulong MessageId)> replies;
         await using (var db = test.NewContext())
-            replies = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100);
+            replies = (await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100)).Replies;
 
         Assert.Equal(new[] { (UploadChannel, 10ul) }, replies);
         Assert.Equal(VideoSubmissionStatus.OriginalDeleted, (await RowAsync(test, 10, 0)).Status);
@@ -161,7 +161,7 @@ public class VideoSubmissionStoreTests
         await SeedAsync(test, Legacy(31, 301, 0, keptOriginal: false));
 
         await using (var db = test.NewContext())
-            Assert.Empty(await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 301));
+            Assert.Empty((await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 301)).Replies);
 
         Assert.Equal(VideoSubmissionStatus.Pending, (await RowAsync(test, 31, 0)).Status);
     }
@@ -174,7 +174,7 @@ public class VideoSubmissionStoreTests
 
         IReadOnlyList<(ulong ChannelId, ulong MessageId)> replies;
         await using (var db = test.NewContext())
-            replies = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 300);
+            replies = (await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 300)).Replies;
 
         Assert.Equal(new[] { (ClipChannel, 30ul) }, replies);
         Assert.Equal(VideoSubmissionStatus.OriginalDeleted, (await RowAsync(test, 30, 0)).Status);
@@ -187,7 +187,52 @@ public class VideoSubmissionStoreTests
         await SeedAsync(test, Forwarded(10, 100, 0, VideoSubmissionStatus.Uploaded));
 
         await using var db = test.NewContext();
-        Assert.Empty(await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100));
+        Assert.Empty((await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100)).Replies);
+    }
+
+    private static VideoSubmission QueuedRow(ulong replyId, ulong originalId, int position, bool locked = false)
+    {
+        var row = Forwarded(replyId, originalId, 0, VideoSubmissionStatus.Queued);
+        row.QueuePosition = position;
+        row.QueuedFilePath = $"q{replyId}.mp4";
+        row.SlotUploadStartedUtc = locked ? DateTime.UtcNow : null;
+        return row;
+    }
+
+    [Fact]
+    public async Task Deleting_a_post_drops_its_queued_clip()
+    {
+        using var test = new TestDb();
+        await SeedAsync(test, QueuedRow(10, 100, 1), QueuedRow(20, 200, 2));
+
+        OriginalDeletedResult result;
+        await using (var db = test.NewContext())
+            result = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100);
+
+        Assert.Equal(new[] { "q10.mp4" }, result.QueuedFiles);
+        Assert.Equal(new[] { (UploadChannel, 10ul) }, result.Replies);
+        var gone = await RowAsync(test, 10, 0);
+        Assert.Equal(VideoSubmissionStatus.OriginalDeleted, gone.Status);
+        Assert.Null(gone.QueuePosition);
+        Assert.Null(gone.QueuedFilePath);
+        Assert.Equal(1, (await RowAsync(test, 20, 0)).QueuePosition);
+    }
+
+    [Fact]
+    public async Task A_clip_uploading_at_its_slot_is_not_dropped()
+    {
+        using var test = new TestDb();
+        await SeedAsync(test, QueuedRow(10, 100, 1, locked: true));
+
+        OriginalDeletedResult result;
+        await using (var db = test.NewContext())
+            result = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100);
+
+        Assert.Empty(result.QueuedFiles);
+        Assert.Empty(result.Replies);
+        var row = await RowAsync(test, 10, 0);
+        Assert.Equal(VideoSubmissionStatus.Queued, row.Status);
+        Assert.Equal(1, row.QueuePosition);
     }
 
     // ─── ReleaseFailedUploadAsync ────────────────────────────────────
