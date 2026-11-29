@@ -209,6 +209,9 @@ namespace ClanGuardBot.Migrations
                     b.Property<string>("LastDiscordStatusPollError")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("LastQueueSlotUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("LastRosterExportCompletedUtc")
                         .HasColumnType("TEXT");
 
@@ -224,11 +227,20 @@ namespace ClanGuardBot.Migrations
                     b.Property<DateTime?>("LastWebhookAuditScanCompletedUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<ulong?>("MediaPanelMessageId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<ulong?>("OfficerAppButtonMessageId")
                         .HasColumnType("INTEGER");
 
                     b.Property<ulong?>("TicketPanelMessageId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<ulong?>("VideoQueuePanelMessageId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("YouTubeScheduleTimes")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
@@ -2561,11 +2573,29 @@ namespace ClanGuardBot.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("PosterPingedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<ulong>("PosterUserId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("QueuePosition")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("QueueUploadAttempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("QueuedFilePath")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("QueuedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("ShortLayout")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("SlotUploadStartedUtc")
+                        .HasColumnType("TEXT");
 
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");

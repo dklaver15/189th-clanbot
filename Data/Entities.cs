@@ -700,6 +700,18 @@ public class BotState
     /// <see cref="BanHammerLastBanTarget"/> on the embed.
     /// </summary>
     public string? BanHammerLastBanReason { get; set; }
+
+    /// <summary>Discord message ID of the Media Team panel message; null until posted.</summary>
+    public ulong? MediaPanelMessageId { get; set; }
+
+    /// <summary>Discord message ID of the video upload queue panel message; null until posted.</summary>
+    public ulong? VideoQueuePanelMessageId { get; set; }
+
+    /// <summary>Upload slot times as comma-separated HH:mm (e.g. "11:00,19:00"); null = the config default.</summary>
+    public string? YouTubeScheduleTimes { get; set; }
+
+    /// <summary>The last upload slot the queue handled, in UTC.</summary>
+    public DateTime? LastQueueSlotUtc { get; set; }
 }
 
 /// <summary>
