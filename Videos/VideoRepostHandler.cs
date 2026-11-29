@@ -26,13 +26,26 @@ namespace ClanGuardBot.Handlers;
 /// card on its own, without a forward. Otherwise the bot replies to the forward
 /// with who posted it, a jump link and one "Upload" button per video. Messages
 /// without a video are ignored, and with no upload channel set nothing happens
-/// at all.
+/// at all. A clip posted straight into the upload channel is not forwarded: the
+/// bot replies to it in place with the same card, and credits a member the post
+/// mentions instead of its author.
 ///
 /// Pressing "Upload" (holders of <see cref="BotConfig.VideoUploadRoleId"/>, plus
 /// Administrators) asks whether the clip goes to YouTube as a normal video or
 /// as a Short (and its framing), then a form sets Start, End and Title; see
-/// VideoRepostHandler.Upload.cs. Each clip is uploaded once; afterwards its
-/// button is the link.
+/// VideoRepostHandler.Upload.cs. The description carries the clan blurb and a
+/// tracked YouTube invite. The form ends in "Publish now" or "Add to queue".
+/// Each clip is uploaded once; afterwards its button is the link, and the
+/// credited member is pinged that the clip is live (VideoRepostHandler.Ping.cs).
+///
+/// ── Upload queue ──
+/// "Add to queue" renders the clip now and keeps the file in the queue folder
+/// (status Queued, VideoRepostHandler.Queue.cs). VideoQueueService uploads the
+/// head of the queue at each scheduled slot, once after downtime if a slot was
+/// missed. The queue channel (<see cref="BotConfig.VideoQueueChannelId"/>) holds
+/// a Media panel and a Queue panel with per-clip controls (move to top, pull
+/// back, publish now); see VideoRepostHandler.QueuePanel.cs. The schedule is
+/// edited with /youtube schedule.
 ///
 /// ── Original deleted ──
 /// A forward is a snapshot: it keeps showing the post after the member or

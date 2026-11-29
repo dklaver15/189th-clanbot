@@ -59,7 +59,13 @@ public sealed record UploadSettings(
 /// (the original text and the poster), what the uploader chose in the form, and
 /// the upload state, which is what stops two uploaders from sending the same clip
 /// twice. The video bytes themselves are NOT stored: they're re-downloaded from
-/// the member's post at upload time.
+/// the member's post at upload time. A queued clip is the exception: its
+/// rendered file is kept on disk until its slot (see <see cref="QueuedFilePath"/>).
+///
+/// ── Direct posts ──
+/// A clip posted straight into the upload channel has no forward: the card is
+/// the bot's reply to the post itself, and the credited member is the one the
+/// post mentions rather than its author.
 /// </summary>
 public class VideoSubmission
 {
