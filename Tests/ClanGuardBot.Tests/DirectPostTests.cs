@@ -20,4 +20,12 @@ public class DirectPostTests
         Assert.Equal("sick flank with @Bob in #general",
             VideoRepostHandler.DirectPostText("<@5>  sick flank with <@6> in <#9>", 5,
                 new Dictionary<string, string> { ["<@6>"] = "@Bob", ["<#9>"] = "#general" }));
+
+    [Fact] public void The_nickname_form_of_the_credited_mention_leaves_the_text() =>
+        Assert.Equal("nice one",
+            VideoRepostHandler.DirectPostText("<@!5> nice one", 5, new Dictionary<string, string>()));
+
+    [Fact] public void Unnamed_tokens_are_removed() =>
+        Assert.Equal("see in",
+            VideoRepostHandler.DirectPostText("see <@8> in <#9>", 5, new Dictionary<string, string>()));
 }

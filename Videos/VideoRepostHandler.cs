@@ -363,17 +363,24 @@ public sealed partial class VideoRepostHandler
             "Forwarded {Count} video(s) from {User} in #{Channel} to #{UploadChannel} (original {Original} → reply {Reply})",
             rows.Count, posterName, channel.Name, uploadChannel.Name, msg.Id, reply.Id);
 
-        // The member (or moderation) may have deleted the post between the forward
-        // and the save, when the deletion handler still found no rows to mark. Check
-        // once now. The forward itself worked, so a failure here is only a warning.
+        await RecheckOriginalAfterSaveAsync(channel.Id, msg.Id);
+    }
+
+    /// <summary>
+    /// The member (or moderation) may have deleted the post before its rows were
+    /// saved, when the deletion handler still found nothing to mark. Check once
+    /// after the save. The card itself worked, so a failure here is only a warning.
+    /// </summary>
+    private async Task RecheckOriginalAfterSaveAsync(ulong channelId, ulong messageId)
+    {
         try
         {
-            if (await OriginalConfirmedGoneAsync(channel.Id, msg.Id))
-                await MarkOriginalDeletedAsync(msg.Id);
+            if (await OriginalConfirmedGoneAsync(channelId, messageId))
+                await MarkOriginalDeletedAsync(messageId);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not re-check whether video post {MessageId} was deleted while it was forwarded", msg.Id);
+            _logger.LogWarning(ex, "Could not re-check whether video post {MessageId} was deleted before its card was saved", messageId);
         }
     }
 
@@ -471,10 +478,23 @@ public sealed partial class VideoRepostHandler
             })
             .ToList();
 
-        var reply = await msg.ReplyAsync(
-            VideoUploadCard.BuildText(rows[0], originalDeleted: false),
-            allowedMentions: AllowedMentions.None,
-            components: VideoUploadCard.BuildComponents(rows));
+        IUserMessage reply;
+        try
+        {
+            reply = await msg.ReplyAsync(
+                VideoUploadCard.BuildText(rows[0], originalDeleted: false),
+                allowedMentions: AllowedMentions.None,
+                components: VideoUploadCard.BuildComponents(rows));
+        }
+        catch (HttpException)
+        {
+            // A member who deletes their post straight away beats the reply to it;
+            // that's not an error. Anything else still is.
+            if (!await OriginalConfirmedGoneAsync(channel.Id, msg.Id)) throw;
+            _logger.LogInformation(
+                "Video post {MessageId} in #{Channel} was deleted before it could be answered", msg.Id, channel.Name);
+            return;
+        }
 
         try
         {
@@ -493,6 +513,8 @@ public sealed partial class VideoRepostHandler
         _logger.LogInformation(
             "Replied with {Count} Upload button(s) to a clip posted in #{Channel} by {User} (post {Original} -> reply {Reply})",
             rows.Count, channel.Name, posterName, msg.Id, reply.Id);
+
+        await RecheckOriginalAfterSaveAsync(channel.Id, msg.Id);
     }
 
     /// <summary>
