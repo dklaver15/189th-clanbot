@@ -100,6 +100,10 @@ public class UploadScheduleTests
         Assert.Equal("Thu Nov 19, 11:00 AM ET", UploadSchedule.FormatSlot(Utc(2026, 11, 19, 16, 0), Zone));
 
     [Fact]
+    public void FormatSlot_can_leave_out_the_zone() =>
+        Assert.Equal("Thu Nov 19, 11:00 AM", UploadSchedule.FormatSlot(Utc(2026, 11, 19, 16, 0), Zone, includeZone: false));
+
+    [Fact]
     public void A_slot_exactly_now_counts_as_missed() =>
         Assert.Equal(Utc(2026, 11, 20, 16, 0),
             UploadSchedule.MissedSlot(Utc(2026, 11, 20, 0, 0), Utc(2026, 11, 20, 16, 0), Times, Zone));

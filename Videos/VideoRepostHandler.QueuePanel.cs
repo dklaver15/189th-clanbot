@@ -29,6 +29,8 @@ public sealed partial class VideoRepostHandler
 
     private const string StaleControlMessage = "That clip isn't in the queue any more (or it's uploading right now).";
 
+    private const string InvalidControlMessage = "That control isn't valid any more.";
+
     // Serializes panel edits: two refreshes can't both post a missing panel, and the
     // content is built inside, so the last edit always shows the latest state.
     private readonly SemaphoreSlim _panelLock = new(1, 1);
@@ -219,6 +221,7 @@ public sealed partial class VideoRepostHandler
         if (command.Data.Options.FirstOrDefault()?.Name != ScheduleSubcommand)
         {
             _logger.LogWarning("Unknown /youtube subcommand {Subcommand}", command.Data.Options.FirstOrDefault()?.Name);
+            await command.RespondAsync("That command isn't available any more.", ephemeral: true);
             return;
         }
         if (await RefuseNonMediaTeamAsync(command)) return;
@@ -232,6 +235,7 @@ public sealed partial class VideoRepostHandler
         if (!int.TryParse(component.Data.Values?.FirstOrDefault(), NumberStyles.None, CultureInfo.InvariantCulture, out var rowId))
         {
             _logger.LogWarning("Malformed queue pick: {Values}", string.Join(",", component.Data.Values ?? []));
+            await component.RespondAsync(InvalidControlMessage, ephemeral: true);
             return;
         }
 
@@ -287,6 +291,7 @@ public sealed partial class VideoRepostHandler
         if (!VideoQueuePanel.TryParseControl(customId, out var action, out var rowId))
         {
             _logger.LogWarning("Malformed queue control customId: {CustomId}", customId);
+            await component.RespondAsync(InvalidControlMessage, ephemeral: true);
             return;
         }
 
@@ -339,7 +344,7 @@ public sealed partial class VideoRepostHandler
 
         // An upload takes minutes: acknowledge first.
         await component.DeferAsync(ephemeral: true);
-        await TryFollowupAsync(component, $"Uploading \"{QueueTitle(row!)}\" to YouTube now…");
+        await TryFollowupAsync(component, $"Uploading \"{VideoQueuePanel.TitleOf(row!)}\" to YouTube now…");
         _logger.LogInformation("Queued video {RowId} published now by {User}", rowId, component.User.Username);
 
         // Takes the queue lock itself, so it must not be held here.
@@ -372,7 +377,7 @@ public sealed partial class VideoRepostHandler
             return;
         }
         await component.RespondAsync(
-            $"Pull \"{QueueTitle(row!)}\" out of the queue? Its kept file is deleted and its Upload button comes back.",
+            $"Pull \"{VideoQueuePanel.TitleOf(row!)}\" out of the queue? Its kept file is deleted and its Upload button comes back.",
             components: VideoQueuePanel.ConfirmPull(rowId), ephemeral: true, allowedMentions: AllowedMentions.None);
     }
 
@@ -404,9 +409,6 @@ public sealed partial class VideoRepostHandler
         await TryFollowupAsync(component, "Pulled. Its Upload button is live again.");
         await TryRefreshPanelsAsync();
     }
-
-    private static string QueueTitle(VideoSubmission row) =>
-        string.IsNullOrWhiteSpace(row.Title) ? row.FileName : row.Title.Trim();
 
     // ─── Schedule editor ─────────────────────────────────────────────
 

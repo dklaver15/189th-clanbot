@@ -83,11 +83,12 @@ public static partial class UploadSchedule
     public static string Format(IReadOnlyList<TimeOnly> times) =>
         string.Join(", ", times.Select(t => t.ToString("HH:mm", CultureInfo.InvariantCulture)));
 
-    /// <summary>"Thu Nov 19, 11:00 AM ET".</summary>
-    public static string FormatSlot(DateTime slotUtc, TimeZoneInfo zone)
+    /// <summary>"Thu Nov 19, 11:00 AM ET", or without " ET" when <paramref name="includeZone"/> is false.</summary>
+    public static string FormatSlot(DateTime slotUtc, TimeZoneInfo zone, bool includeZone = true)
     {
         var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(slotUtc, DateTimeKind.Utc), zone);
-        return local.ToString("ddd MMM d, h:mm tt", CultureInfo.InvariantCulture) + " ET";
+        var text = local.ToString("ddd MMM d, h:mm tt", CultureInfo.InvariantCulture);
+        return includeZone ? text + " ET" : text;
     }
 
     /// <summary>

@@ -46,8 +46,8 @@ internal static class VideoQueuePanel
         var start = ClipTime.Format(v.TrimStartSeconds ?? 0);
         var end = v.TrimEndSeconds is { } e ? ClipTime.Format(e) : "end";
         var cardUrl = $"https://discord.com/channels/{v.GuildId}/{v.ChannelId}/{v.MessageId}";
-        return $"{position}. {FormatSlot(slotUtc, zone)} {(locked ? "🔒 " : "")}— {KindLabel(v)} · {start}–{end} · " +
-               $"\"{TitleOf(v)}\" · by <@{v.PosterUserId}> · [clip]({cardUrl})";
+        return $"{position}. {UploadSchedule.FormatSlot(slotUtc, zone, includeZone: false)} {(locked ? "🔒 " : "")}— {KindLabel(v)} · {start}–{end} · " +
+               $"\"{EscapeMarkdown(TitleOf(v))}\" · by <@{v.PosterUserId}> · [clip]({cardUrl})";
     }
 
     /// <summary>
@@ -145,8 +145,9 @@ internal static class VideoQueuePanel
             $"`/invite create label:{inviteLabel}` with no expiry, and never revoke it.",
             "",
             "**Status:** " + status);
-        if (!string.IsNullOrWhiteSpace(problem))
-            content += "\n" + Cut(problem.Trim(), MaxContentLength - content.Length - 1);
+        if (!string.IsNullOrWhiteSpace(problem)) content += "\n" + problem.Trim();
+        // A long problem (or config label) is cut from the end, so the message always fits.
+        content = Cut(content, MaxContentLength);
 
         var components = new ComponentBuilder()
             .WithButton("Edit schedule", ScheduleButtonId, ButtonStyle.Secondary, new Emoji("🕒"))
@@ -191,11 +192,6 @@ internal static class VideoQueuePanel
 
     // ─── Helpers ─────────────────────────────────────────────────────
 
-    /// <summary>"Thu Nov 19, 11:00 AM" in the schedule's zone.</summary>
-    private static string FormatSlot(DateTime slotUtc, TimeZoneInfo zone) =>
-        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(slotUtc, DateTimeKind.Utc), zone)
-            .ToString("ddd MMM d, h:mm tt", CultureInfo.InvariantCulture);
-
     private static string KindLabel(VideoSubmission v) => v.Kind != VideoSubmissionKind.Short ? "Video"
         : v.ShortLayout switch
         {
@@ -204,12 +200,21 @@ internal static class VideoQueuePanel
             _ => "Short (full view + zoom)",
         };
 
-    private static string TitleOf(VideoSubmission v) => string.IsNullOrWhiteSpace(v.Title) ? v.FileName : v.Title.Trim();
+    /// <summary>The clip's title from the form, else its file name. Plain text: escape it for markdown.</summary>
+    internal static string TitleOf(VideoSubmission v) => string.IsNullOrWhiteSpace(v.Title) ? v.FileName : v.Title.Trim();
+
+    /// <summary>
+    /// Text that shows as typed in a message: markdown (<see cref="Format.Sanitize"/>)
+    /// plus brackets and parentheses, which could otherwise end or start a link.
+    /// </summary>
+    private static string EscapeMarkdown(string text) =>
+        Format.Sanitize(text).Replace("[", @"\[").Replace("]", @"\]").Replace("(", @"\(").Replace(")", @"\)");
 
     /// <summary>Cuts to <paramref name="max"/> chars between whole characters, ending in "…" when cut.</summary>
     private static string Cut(string text, int max)
     {
         if (text.Length <= max) return text;
+        if (max <= 0) return "";
         return text[..TextElements.FittingLength(text, max - 1, e => e.Length)] + "…";
     }
 }

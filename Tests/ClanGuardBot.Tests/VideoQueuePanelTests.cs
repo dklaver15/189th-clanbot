@@ -38,6 +38,15 @@ public class VideoQueuePanelTests
             VideoQueuePanel.EntryLine(Clip(), 1, Slot, Zone, locked: true));
 
     [Fact]
+    public void Markdown_in_a_title_is_escaped_so_the_line_and_link_stay_intact()
+    {
+        var line = VideoQueuePanel.EntryLine(Clip(title: "Big *win* ] here"), 1, Slot, Zone, locked: false);
+
+        Assert.Contains(@"""Big \*win\* \] here""", line);
+        Assert.EndsWith(" · [clip](https://discord.com/channels/1/500/10)", line);
+    }
+
+    [Fact]
     public void A_video_with_no_end_shows_Video_and_end()
     {
         var v = Clip();
@@ -154,6 +163,15 @@ public class VideoQueuePanelTests
 
         Assert.Equal(2000, content.Length);
         Assert.EndsWith("x…", content);
+    }
+
+    [Fact]
+    public void A_very_long_invite_label_still_fits_the_media_panel()
+    {
+        var (content, _) = VideoQueuePanel.BuildMediaPanel(
+            [new TimeOnly(11, 0)], inviteFound: false, problem: "Low disk space", inviteLabel: new string('y', 3000));
+
+        Assert.True(content.Length <= 2000, $"{content.Length} chars");
     }
 
     [Fact]
