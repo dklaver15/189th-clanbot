@@ -277,7 +277,7 @@ public sealed partial class VideoRepostHandler
             followup = $"Queued #{position}.";
         }
         await TryFollowupAsync(interaction, followup);
-        await TryRefreshQueuePanelAsync();
+        await TryRefreshPanelsAsync();
     }
 
     /// <summary>
@@ -336,7 +336,6 @@ public sealed partial class VideoRepostHandler
             {
                 _logger.LogInformation("The original post of queued video {RowId} is gone, so it left the queue", rowId);
                 await MarkOriginalDeletedAsync(row.OriginalMessageId);
-                await TryRefreshQueuePanelAsync();
                 return false;
             }
 
@@ -353,7 +352,7 @@ public sealed partial class VideoRepostHandler
             return false;
         }
 
-        await TryRefreshQueuePanelAsync();
+        await TryRefreshPanelsAsync();
         return await UploadLockedAsync(locked, ct);
     }
 
@@ -379,7 +378,7 @@ public sealed partial class VideoRepostHandler
                 _logger.LogError(unlockEx,
                     "Could not unlock queued video {RowId} after its failed upload; it stays locked until the bot restarts", row.Id);
             }
-            await TryRefreshQueuePanelAsync();
+            await TryRefreshPanelsAsync();
             return false;
         }
 
@@ -434,7 +433,7 @@ public sealed partial class VideoRepostHandler
             _logger.LogWarning(ex, "Could not update the card of queued video {RowId} after its upload", row.Id);
         }
         await PingPosterAsync(row.Id);
-        await TryRefreshQueuePanelAsync();
+        await TryRefreshPanelsAsync();
         return completedOk && file is not null;
     }
 
@@ -517,24 +516,6 @@ public sealed partial class VideoRepostHandler
     {
         var times = await ScheduleTimesAsync();
         return UploadSchedule.SlotsAfter(DateTime.UtcNow, times, ScheduleZone).Take(Math.Max(count, 0)).ToList();
-    }
-
-    // ─── Queue panel ─────────────────────────────────────────────────
-
-    /// <summary>Refreshes the queue panel; no-op until the panel exists.</summary>
-    internal Task RefreshQueuePanelAsync() => Task.CompletedTask;
-
-    /// <summary><see cref="RefreshQueuePanelAsync"/>, logging rather than throwing.</summary>
-    private async Task TryRefreshQueuePanelAsync()
-    {
-        try
-        {
-            await RefreshQueuePanelAsync();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not refresh the video queue panel");
-        }
     }
 
     // ─── Restart recovery ────────────────────────────────────────────

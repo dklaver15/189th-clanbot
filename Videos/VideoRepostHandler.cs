@@ -151,23 +151,30 @@ public sealed partial class VideoRepostHandler
         client.ModalSubmitted  += OnModalSubmitted;
         client.MessageDeleted  += OnMessageDeleted;
         client.MessagesBulkDeleted += OnMessagesBulkDeleted;
+        client.SelectMenuExecuted  += OnSelectMenuExecuted;
+        client.SlashCommandExecuted += OnSlashCommandExecuted;
         client.Ready           += OnReady;
     }
 
     private Task OnReady()
     {
-        if (Interlocked.Exchange(ref _recoveredStuckUploads, 1) == 1) return Task.CompletedTask;
+        var firstReady = Interlocked.Exchange(ref _recoveredStuckUploads, 1) == 0;
 
         _ = Task.Run(async () =>
         {
-            try
+            if (firstReady)
             {
-                await RecoverStuckUploadsAsync();
+                try
+                {
+                    await RecoverStuckUploadsAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to recover video uploads interrupted by a restart");
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to recover video uploads interrupted by a restart");
-            }
+            // Every Ready: a panel deleted while the bot was away is posted again.
+            await TryRefreshPanelsAsync();
         });
         return Task.CompletedTask;
     }
@@ -546,6 +553,7 @@ public sealed partial class VideoRepostHandler
             if (await FetchMessageAsync(channelId, messageId) is IUserMessage reply)
                 await WithdrawOrRedrawAsync(reply);
         }
+        if (result.QueuedFiles.Count > 0) await TryRefreshPanelsAsync();
         return result.Replies.Count;
     }
 
@@ -692,6 +700,8 @@ public sealed partial class VideoRepostHandler
             handle = () => HandleUploadChoiceAsync(component, customId);
         else if (customId.StartsWith(PublishChoicePrefix, StringComparison.Ordinal))
             handle = () => HandlePublishChoiceAsync(component, customId);
+        else if (customId.StartsWith(VideoQueuePanel.Prefix, StringComparison.Ordinal))
+            handle = () => HandleQueueButtonAsync(component, customId);
         else
             return Task.CompletedTask;
 
@@ -702,9 +712,15 @@ public sealed partial class VideoRepostHandler
     private Task OnModalSubmitted(SocketModal modal)
     {
         var customId = modal.Data.CustomId ?? string.Empty;
-        if (!customId.StartsWith(FormPrefix, StringComparison.Ordinal)) return Task.CompletedTask;
+        Func<Task> handle;
+        if (customId.StartsWith(FormPrefix, StringComparison.Ordinal))
+            handle = () => HandleUploadFormAsync(modal, customId);
+        else if (customId == VideoQueuePanel.ScheduleFormId)
+            handle = () => HandleScheduleFormAsync(modal);
+        else
+            return Task.CompletedTask;
 
-        _ = Task.Run(() => RunInteractionAsync(modal, customId, () => HandleUploadFormAsync(modal, customId)));
+        _ = Task.Run(() => RunInteractionAsync(modal, customId, handle));
         return Task.CompletedTask;
     }
 
