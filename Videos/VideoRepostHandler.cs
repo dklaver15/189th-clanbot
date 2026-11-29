@@ -65,7 +65,8 @@ namespace ClanGuardBot.Handlers;
 ///
 /// An upload dies with the process, so on the first Ready after
 /// a start any row still Uploading is put back to Pending and its button
-/// re-enabled (a disabled button can't be clicked to recover it).
+/// re-enabled (a disabled button can't be clicked to recover it). Queued clips
+/// stay queued: only a slot upload's lock is lifted, so the clip is tried again.
 ///
 /// ── Threading ──
 /// Forwards, downloads, encodes and uploads can take seconds to minutes, so the
@@ -173,6 +174,10 @@ public sealed partial class VideoRepostHandler
 
     private async Task RecoverStuckUploadsAsync()
     {
+        // Queued clips are never reset here (a restart must not empty the queue):
+        // only their slot-upload locks are lifted, so they are tried again.
+        await RecoverQueueAsync();
+
         List<VideoSubmission> stuck;
         using (var scope = _services.CreateScope())
         {
@@ -524,18 +529,11 @@ public sealed partial class VideoRepostHandler
     /// </summary>
     private async Task<int> MarkOriginalDeletedAsync(ulong originalMessageId)
     {
-        OriginalDeletedResult result;
-        using (var scope = _services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-            result = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, originalMessageId);
-        }
+        // Queued clips leave the queue here, so it's a queue write. Callers must not
+        // hold the queue lock.
+        var result = await InQueueLockAsync(db => VideoSubmissionStore.MarkOriginalDeletedAsync(db, originalMessageId));
 
-        foreach (var file in result.QueuedFiles)
-        {
-            try { File.Delete(file); }
-            catch (Exception ex) { _logger.LogWarning(ex, "Could not delete queued clip file {Path}", file); }
-        }
+        foreach (var file in result.QueuedFiles) TryDeleteFile(file);
 
         foreach (var (channelId, messageId) in result.Replies)
         {
@@ -686,6 +684,8 @@ public sealed partial class VideoRepostHandler
             handle = () => HandleUploadClickAsync(component, customId);
         else if (customId.StartsWith(ChoicePrefix, StringComparison.Ordinal))
             handle = () => HandleUploadChoiceAsync(component, customId);
+        else if (customId.StartsWith(PublishChoicePrefix, StringComparison.Ordinal))
+            handle = () => HandlePublishChoiceAsync(component, customId);
         else
             return Task.CompletedTask;
 

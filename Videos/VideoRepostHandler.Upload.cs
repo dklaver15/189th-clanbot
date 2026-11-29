@@ -11,8 +11,10 @@ namespace ClanGuardBot.Handlers;
 
 /// <summary>
 /// The Upload button: Upload click → a private choice (YouTube video, or a Short
-/// and its framing) → a form (start, end, title, hashtags) → prepare (<see cref="VideoUpscaler"/>)
-/// or render (<see cref="ShortRenderer"/>) → upload. Opening a form must be an
+/// and its framing) → a form (start, end, title, hashtags) → Publish now or Add to
+/// queue (when the queue is on; see VideoRepostHandler.Queue.cs) → prepare
+/// (<see cref="VideoUpscaler"/>) or render (<see cref="ShortRenderer"/>) → upload,
+/// now or at the clip's slot. Opening a form must be an
 /// interaction's first response, so nothing slow happens before it; the clip's
 /// size comes from the row (Discord's attachment metadata).
 /// </summary>
@@ -202,7 +204,6 @@ public sealed partial class VideoRepostHandler
                 db, messageId, index, user.Id, user.DisplayName, DateTime.UtcNow, settings);
         }
 
-        var isShort = settings.Kind == VideoSubmissionKind.Short;
         if (!claimed)
         {
             existing = await LoadAsync(messageId, index);
@@ -216,9 +217,42 @@ public sealed partial class VideoRepostHandler
         }
 
         if (reply is not null) await RefreshButtonsAsync(reply);
+
+        // With the queue off there is nothing to choose: publish straight away.
+        if (_config.VideoQueueChannelId == 0)
+            await RunPublishNowAsync(modal, messageId, index, settings, reply);
+        else
+            await OfferPublishChoiceAsync(modal, user.Id, messageId, index, settings, reply);
+    }
+
+    /// <summary>
+    /// The clip's file, ready for YouTube: downloaded from the member's post into
+    /// <paramref name="tempDir"/>, then rendered as a Short or prepared (trimmed,
+    /// upscaled) as a video.
+    /// </summary>
+    private async Task<string> PrepareFileAsync(VideoSubmission submission, UploadSettings settings, string tempDir)
+    {
+        var attachment = await ResolveSourceAttachmentAsync(submission);
+        var path = Path.Combine(tempDir, "video" + Path.GetExtension(attachment.Filename));
+        await DownloadAsync(attachment.Url, path);
+
+        return settings.Kind == VideoSubmissionKind.Short
+            ? await _shorts.RenderAsync(path, tempDir, settings)
+            : await _upscaler.PrepareAsync(path, tempDir, settings.StartSeconds, settings.EndSeconds);
+    }
+
+    /// <summary>
+    /// Publish now, for a claimed clip: prepare, upload, turn the button into the
+    /// link and ping the member. A failure releases the claim. Messages go to the
+    /// uploader through <paramref name="interaction"/> (the form, or the choice click).
+    /// </summary>
+    private async Task RunPublishNowAsync(
+        SocketInteraction interaction, ulong messageId, int index, UploadSettings settings, IUserMessage? reply)
+    {
+        var isShort = settings.Kind == VideoSubmissionKind.Short;
         // Removed again when the upload ends: the button becomes the link on success,
         // and a failure gets its own message.
-        var working = await TryFollowupAsync(modal, isShort
+        var working = await TryFollowupAsync(interaction, isShort
             ? "Making your Short… the button will change to a link when it's on YouTube."
             : "Working on it… the button will change to a link when it's on YouTube.");
 
@@ -231,13 +265,7 @@ public sealed partial class VideoRepostHandler
             submission = await LoadAsync(messageId, index)
                 ?? throw new InvalidOperationException("Submission row vanished after claim.");
 
-            var attachment = await ResolveSourceAttachmentAsync(submission);
-            var path = Path.Combine(tempDir, "video" + Path.GetExtension(attachment.Filename));
-            await DownloadAsync(attachment.Url, path);
-
-            var fileToUpload = isShort
-                ? await _shorts.RenderAsync(path, tempDir, settings)
-                : await _upscaler.PrepareAsync(path, tempDir, settings.StartSeconds, settings.EndSeconds);
+            var fileToUpload = await PrepareFileAsync(submission, settings, tempDir);
 
             youtubeId = await _youtube.UploadAsync(fileToUpload, await BuildMetadataAsync(submission));
             await MarkUploadedAsync(submission.Id, youtubeId);
@@ -253,43 +281,55 @@ public sealed partial class VideoRepostHandler
                 messageId, index, youtubeId);
             if (reply is not null) await RefreshButtonsAsync(reply);
             await TryRemoveWorkingMessageAsync(working);
-            await TryFollowupAsync(modal, isShort
+            await TryFollowupAsync(interaction, isShort
                 ? $"⚠️ Your Short IS on YouTube: https://youtube.com/shorts/{youtubeId}\nI couldn't update the button, so don't upload it again."
                 : $"⚠️ Your video IS on YouTube: https://youtu.be/{youtubeId}\nI couldn't update the button, so don't upload it again.");
         }
         catch (Exception ex)
         {
-            var rejected = ex is ClipRejectedException;
-            var originalDeleted = ex is OriginalDeletedException
-                || (!rejected && submission is { OriginalChannelId: { } originalChannelId }
-                    && await OriginalConfirmedGoneAsync(originalChannelId, submission.OriginalMessageId));
-
-            if (originalDeleted || rejected)
-                _logger.LogInformation("Upload of message {MessageId} attachment {Index} stopped: {Reason}", messageId, index, ex.Message);
-            else
-                _logger.LogError(ex, "Upload failed for message {MessageId} attachment {Index}", messageId, index);
-
-            using (var scope = _services.CreateScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-                await VideoSubmissionStore.ReleaseFailedUploadAsync(db, messageId, index, ex.Message, originalDeleted);
-            }
-
-            if (reply is not null)
-            {
-                if (originalDeleted) await WithdrawOrRedrawAsync(reply);
-                else await RefreshButtonsAsync(reply);
-            }
-            await TryRemoveWorkingMessageAsync(working);
-            await TryFollowupAsync(modal,
-                originalDeleted ? (ex as OriginalDeletedException)?.Message ?? OriginalDeletedMessage
-                : rejected ? $"{ex.Message} The Upload button is live again."
-                : $"⚠️ The upload failed: {ex.Message}\nThe button is live again if you want to retry.");
+            await ReleaseFailedClaimAsync(interaction, ex, submission, messageId, index, reply, working);
         }
         finally
         {
             TryDeleteDirectory(tempDir);
         }
+    }
+
+    /// <summary>
+    /// A claimed clip failed before anything reached YouTube (Publish now, or getting
+    /// it ready for the queue): back to Pending, or OriginalDeleted when the member's
+    /// post is confirmed gone; the card is redrawn or withdrawn and the uploader told.
+    /// </summary>
+    private async Task ReleaseFailedClaimAsync(
+        SocketInteraction interaction, Exception ex, VideoSubmission? submission,
+        ulong messageId, int index, IUserMessage? reply, IUserMessage? working)
+    {
+        var rejected = ex is ClipRejectedException;
+        var originalDeleted = ex is OriginalDeletedException
+            || (!rejected && submission is { OriginalChannelId: { } originalChannelId }
+                && await OriginalConfirmedGoneAsync(originalChannelId, submission.OriginalMessageId));
+
+        if (originalDeleted || rejected)
+            _logger.LogInformation("Upload of message {MessageId} attachment {Index} stopped: {Reason}", messageId, index, ex.Message);
+        else
+            _logger.LogError(ex, "Upload failed for message {MessageId} attachment {Index}", messageId, index);
+
+        using (var scope = _services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            await VideoSubmissionStore.ReleaseFailedUploadAsync(db, messageId, index, ex.Message, originalDeleted);
+        }
+
+        if (reply is not null)
+        {
+            if (originalDeleted) await WithdrawOrRedrawAsync(reply);
+            else await RefreshButtonsAsync(reply);
+        }
+        await TryRemoveWorkingMessageAsync(working);
+        await TryFollowupAsync(interaction,
+            originalDeleted ? (ex as OriginalDeletedException)?.Message ?? OriginalDeletedMessage
+            : rejected ? $"{ex.Message} The Upload button is live again."
+            : $"⚠️ The upload failed: {ex.Message}\nThe button is live again if you want to retry.");
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────
@@ -351,6 +391,7 @@ public sealed partial class VideoRepostHandler
         VideoSubmissionStatus.Uploading
             => $"{row.UploadedByName ?? "Someone"} is already uploading this one — it only goes up once.",
         VideoSubmissionStatus.OriginalDeleted => OriginalDeletedMessage,
+        VideoSubmissionStatus.Queued => "This clip is already in the upload queue.",
         _ => "That clip can't be uploaded right now.",
     };
 }

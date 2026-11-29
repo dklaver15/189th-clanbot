@@ -34,4 +34,20 @@ public class UploadIdsTests
         var id = VideoRepostHandler.BuildUploadId(VideoRepostHandler.ChoicePrefix, 1, 2, 3, VideoSubmissionKind.Video, ShortLayout.FullViewZoom);
         Assert.False(VideoRepostHandler.TryParseUploadId(id, VideoRepostHandler.FormPrefix, out _, out _, out _, out _, out _));
     }
+
+    [Theory]
+    [InlineData("vidupq:12:now", false)]
+    [InlineData("vidupq:12:queue", true)]
+    public void Publish_choice_ids_parse(string id, bool expectedQueue)
+    {
+        Assert.True(VideoRepostHandler.TryParsePublishChoice(id, out var rowId, out var queue));
+        Assert.Equal((12, expectedQueue), (rowId, queue));
+    }
+
+    [Theory]
+    [InlineData("vidupq:x:now")]
+    [InlineData("vidupq:12:later")]
+    [InlineData("vidupf:1:2:3:v")]
+    public void Malformed_publish_choice_ids_are_rejected(string id) =>
+        Assert.False(VideoRepostHandler.TryParsePublishChoice(id, out _, out _));
 }

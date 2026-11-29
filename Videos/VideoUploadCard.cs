@@ -78,6 +78,9 @@ internal static class VideoUploadCard
                     builder.WithButton((isShort ? "Making Short…" : "Uploading…") + suffix, id,
                         ButtonStyle.Secondary, disabled: true, row: row);
                     break;
+                case VideoSubmissionStatus.Queued:
+                    builder.WithButton("Queued" + suffix, id, ButtonStyle.Secondary, disabled: true, row: row);
+                    break;
                 case VideoSubmissionStatus.OriginalDeleted:
                     builder.WithButton("Original deleted" + suffix, id, ButtonStyle.Secondary,
                         disabled: true, row: row);

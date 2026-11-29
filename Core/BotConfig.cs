@@ -2947,6 +2947,21 @@ public class BotConfig
     /// </summary>
     public string YouTubePrivacyStatus { get; set; } = "public";
 
+    /// <summary>
+    /// Channel for the upload queue's panels. 0 = the queue is off: the Upload form
+    /// publishes straight away and offers no "Add to queue".
+    /// </summary>
+    public ulong VideoQueueChannelId { get; set; } = 0;
+
+    /// <summary>
+    /// Where queued clips are kept, rendered, until their slot. Empty = the data
+    /// folder's video-queue (the persistent volume in Docker).
+    /// </summary>
+    public string VideoQueueDirectory { get; set; } = "";
+
+    /// <summary>Free space (GB) the queue folder's drive must have before a clip may be queued. Default 5.</summary>
+    public int VideoQueueMinFreeDiskGb { get; set; } = 5;
+
     /// <summary>IANA zone the upload schedule times are read in. Default "America/New_York".</summary>
     public string YouTubeScheduleTimeZone { get; set; } = "America/New_York";
 

@@ -89,6 +89,15 @@ public class VideoUploadCardTests
     }
 
     [Fact]
+    public void A_queued_video_gets_a_disabled_queued_button()
+    {
+        var b = One(Video(0, VideoSubmissionStatus.Queued));
+        Assert.Equal("Queued", b.Label);
+        Assert.Equal(ButtonStyle.Secondary, b.Style);
+        Assert.True(b.IsDisabled);
+    }
+
+    [Fact]
     public void Several_videos_are_numbered_in_attachment_order()
     {
         // Attachment 2 is a screenshot (no row), and the rows arrive out of order.
