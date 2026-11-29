@@ -10,12 +10,12 @@ public class YouTubeDescriptionTests
 {
     [Fact]
     public void Hashtags_go_on_their_own_last_line() =>
-        Assert.Equal("Nice shot\n\nClip by Syrup.\n\n#Battlefield #Shorts",
-            YouTubeUploadService.ComposeDescription("Nice shot\n\nClip by Syrup.", ["Battlefield", "Shorts"]));
+        Assert.Equal("Nice shot\n\nClip by Ace.\n\n#Battlefield #Shorts",
+            YouTubeUploadService.ComposeDescription("Nice shot\n\nClip by Ace.", ["Battlefield", "Shorts"]));
 
     [Fact]
     public void No_hashtags_means_no_extra_line() =>
-        Assert.Equal("Clip by Syrup.", YouTubeUploadService.ComposeDescription(" Clip by <Syrup>. ", []));
+        Assert.Equal("Clip by Ace.", YouTubeUploadService.ComposeDescription(" Clip by <Ace>. ", []));
 
     [Fact]
     public void A_long_description_is_cut_above_the_hashtags()
@@ -35,8 +35,8 @@ public class YouTubeDescriptionTests
 
     [Fact]
     public void Post_text_then_footer_then_hashtags() =>
-        Assert.Equal("gg\n\nClip by Syrup.\n\nJoin: x\n\n#Battlefield",
-            YouTubeUploadService.ComposeDescription("gg", "Clip by Syrup.\n\nJoin: x", ["Battlefield"]));
+        Assert.Equal("gg\n\nClip by Ace.\n\nJoin: x\n\n#Battlefield",
+            YouTubeUploadService.ComposeDescription("gg", "Clip by Ace.\n\nJoin: x", ["Battlefield"]));
 
     [Fact]
     public void A_long_post_is_cut_before_the_footer()
@@ -48,7 +48,7 @@ public class YouTubeDescriptionTests
 
     private static VideoSubmission Row() => new()
     {
-        PosterName = "Syrup",
+        PosterName = "Ace",
         PostedUtc = new DateTime(2026, 11, 3, 0, 0, 0, DateTimeKind.Utc),
     };
 
@@ -56,7 +56,7 @@ public class YouTubeDescriptionTests
     public void The_footer_carries_the_credit_and_the_invite_blurb()
     {
         var footer = VideoRepostHandler.BuildFooter(Row(), "189th", new BotConfig().YouTubeDescriptionAbout, "https://discord.gg/9qgnJzCEVs");
-        Assert.StartsWith("Clip by Syrup, shared in the 189th Discord on November 3, 2026.\n\n", footer);
+        Assert.StartsWith("Clip by Ace, shared in the 189th Discord on November 3, 2026.\n\n", footer);
         Assert.Contains("Join the clan on Discord: https://discord.gg/9qgnJzCEVs", footer);
         Assert.Contains("https://189th-clan.com", footer);
     }
@@ -75,6 +75,6 @@ public class YouTubeDescriptionTests
 
     [Fact]
     public void A_blank_blurb_leaves_the_credit_line_only() =>
-        Assert.Equal("Clip by Syrup, shared in the 189th Discord on November 3, 2026.",
+        Assert.Equal("Clip by Ace, shared in the 189th Discord on November 3, 2026.",
             VideoRepostHandler.BuildFooter(Row(), "189th", "  ", "https://discord.gg/x"));
 }
