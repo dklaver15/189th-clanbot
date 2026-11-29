@@ -659,11 +659,40 @@ public sealed partial class VideoRepostHandler
         return title[..cut].TrimEnd() + "…" + suffix;
     }
 
-    private static string BuildDescription(VideoSubmission s, string guildName)
+    /// <summary>
+    /// The description's footer: who made the clip, then the clan blurb with the
+    /// invite filled in (left out when the blurb is blank).
+    /// </summary>
+    internal static string BuildFooter(VideoSubmission s, string guildName, string aboutTemplate, string inviteUrl)
     {
         var credit = $"Clip by {s.PosterName}, shared in the {guildName} Discord on {s.PostedUtc:MMMM d, yyyy}.";
-        var text = s.OriginalContent.Trim();
-        return text.Length == 0 ? credit : $"{text}\n\n{credit}";
+        var about = aboutTemplate.Replace("{invite}", inviteUrl).Trim();
+        return about.Length == 0 ? credit : $"{credit}\n\n{about}";
+    }
+
+    /// <summary>
+    /// Everything the YouTube upload is made from, read off the row alone (the
+    /// form's title and hashtags were saved on it at the claim).
+    /// </summary>
+    internal async Task<YouTubeUploadMetadata> BuildMetadataAsync(VideoSubmission s)
+    {
+        string? invite = null;
+        if (_client?.GetHomeGuild(_config) is { } home)
+        {
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            invite = await YouTubeInvite.FindUrlAsync(db, home.Id, _config.YouTubeInviteLabel);
+        }
+
+        var guildName = _client?.GetGuild(s.GuildId)?.Name ?? "clan";
+        var hashtags = Hashtags.Parse(s.Hashtags);
+        if (s.Kind == VideoSubmissionKind.Short) hashtags = Hashtags.WithShorts(hashtags);
+
+        return new YouTubeUploadMetadata(
+            s.Title ?? "",
+            s.OriginalContent.Trim(),
+            BuildFooter(s, guildName, _config.YouTubeDescriptionAbout, invite ?? _config.YouTubeFallbackInviteUrl),
+            hashtags);
     }
 
     // ─── Shared helpers ──────────────────────────────────────────────

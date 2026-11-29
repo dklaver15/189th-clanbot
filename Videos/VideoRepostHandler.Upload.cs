@@ -235,13 +235,11 @@ public sealed partial class VideoRepostHandler
             var path = Path.Combine(tempDir, "video" + Path.GetExtension(attachment.Filename));
             await DownloadAsync(attachment.Url, path);
 
-            var guildName   = _client?.GetGuild(submission.GuildId)?.Name ?? "clan";
-            var description = BuildDescription(submission, guildName);
             var fileToUpload = isShort
                 ? await _shorts.RenderAsync(path, tempDir, settings)
                 : await _upscaler.PrepareAsync(path, tempDir, settings.StartSeconds, settings.EndSeconds);
 
-            youtubeId = await _youtube.UploadAsync(fileToUpload, settings.Title, description, settings.YouTubeHashtags);
+            youtubeId = await _youtube.UploadAsync(fileToUpload, await BuildMetadataAsync(submission));
             await MarkUploadedAsync(submission.Id, youtubeId);
             if (reply is not null) await RefreshButtonsAsync(reply);
             await TryRemoveWorkingMessageAsync(working);

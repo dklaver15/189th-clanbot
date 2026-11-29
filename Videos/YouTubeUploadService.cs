@@ -52,16 +52,11 @@ public sealed class YouTubeUploadService
     public bool IsConfigured => _config.IsYouTubeConfigured;
 
     /// <summary>
-    /// Uploads the file and returns the new YouTube video id. The
-    /// <paramref name="hashtags"/> (no <c>#</c>) end the description on their own
-    /// line and are also sent as the video's tags.
+    /// Uploads the file and returns the new YouTube video id. The hashtags
+    /// (no <c>#</c>) end the description on their own line and are also sent as
+    /// the video's tags.
     /// </summary>
-    public async Task<string> UploadAsync(
-        string localPath,
-        string title,
-        string description,
-        IReadOnlyList<string> hashtags,
-        CancellationToken ct = default)
+    public async Task<string> UploadAsync(string localPath, YouTubeUploadMetadata meta, CancellationToken ct = default)
     {
         if (!IsConfigured)
             throw new InvalidOperationException("YouTube upload is not configured.");
@@ -72,9 +67,9 @@ public sealed class YouTubeUploadService
         {
             Snippet = new VideoSnippet
             {
-                Title       = SanitizeTitle(title),
-                Description = ComposeDescription(description, hashtags),
-                Tags        = BuildTags(hashtags),
+                Title       = SanitizeTitle(meta.Title),
+                Description = ComposeDescription(meta.PostText, meta.Footer, meta.Hashtags),
+                Tags        = BuildTags(meta.Hashtags),
                 CategoryId  = _config.YouTubeCategoryId,
             },
             Status = new VideoStatus
@@ -136,22 +131,40 @@ public sealed class YouTubeUploadService
         return t.Length <= MaxTitleLength ? t : t[..(MaxTitleLength - 1)].TrimEnd() + "…";
     }
 
+    /// <summary>A description with no footer: see the three-argument overload.</summary>
+    internal static string ComposeDescription(string description, IReadOnlyList<string> hashtags) =>
+        ComposeDescription(description, "", hashtags);
+
     /// <summary>
-    /// The description as sent: angle brackets stripped, then the hashtags on
-    /// their own last line. A description too long for YouTube's byte cap is cut
-    /// above that line, so the hashtags always survive.
+    /// The description as sent: the member's post, the footer, then the hashtags on
+    /// their own last line, blocks split by a blank line and angle brackets stripped.
+    /// Over YouTube's byte cap, the post is cut first and only then the footer from
+    /// its end; the hashtags always survive.
     /// </summary>
-    internal static string ComposeDescription(string description, IReadOnlyList<string> hashtags)
+    internal static string ComposeDescription(string postText, string footer, IReadOnlyList<string> hashtags)
     {
-        var body = StripAngles(description).Trim();
+        var post = StripAngles(postText).Trim();
+        var foot = StripAngles(footer).Trim();
         var line = Hashtags.Format(hashtags);
-        var tail = line.Length == 0 ? "" : body.Length == 0 ? line : "\n\n" + line;
+
+        static string Join(string a, string b, string c) =>
+            string.Join("\n\n", new[] { a, b, c }.Where(x => x.Length > 0));
+        static int Bytes(string x) => Encoding.UTF8.GetByteCount(x);
 
         // Byte cap, not char cap: cut a text element at a time, so an emoji is never split.
-        var budget = MaxDescriptionBytes - Encoding.UTF8.GetByteCount(tail);
-        if (Encoding.UTF8.GetByteCount(body) > budget)
-            body = body[..TextElements.FittingLength(body, budget, Encoding.UTF8.GetByteCount)].TrimEnd();
-        return body + tail;
+        static string Cut(string text, string rest)
+        {
+            var budget = MaxDescriptionBytes - Bytes(rest) - (rest.Length > 0 ? 2 : 0);
+            return budget <= 0 ? "" : text[..TextElements.FittingLength(text, budget, Bytes)].TrimEnd();
+        }
+
+        if (Bytes(Join(post, foot, line)) > MaxDescriptionBytes)
+        {
+            post = Cut(post, Join("", foot, line));
+            if (Bytes(Join(post, foot, line)) > MaxDescriptionBytes)
+                foot = Cut(foot, line);
+        }
+        return Join(post, foot, line);
     }
 
     /// <summary>The hashtags as YouTube tags, in order, as many as fit the 500-character cap.</summary>
@@ -169,3 +182,6 @@ public sealed class YouTubeUploadService
         return tags;
     }
 }
+
+/// <summary>What a YouTube upload is made from: the title, the member post text, the footer (credit and clan blurb) and the hashtags (no <c>#</c>).</summary>
+public sealed record YouTubeUploadMetadata(string Title, string PostText, string Footer, IReadOnlyList<string> Hashtags);

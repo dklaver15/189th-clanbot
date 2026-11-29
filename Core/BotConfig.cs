@@ -2951,6 +2951,33 @@ public class BotConfig
     public string YouTubeCategoryId { get; set; } = "20";
 
     /// <summary>
+    /// Label of the tracked invite (see /invite) put in YouTube descriptions.
+    /// Default "YouTube". The newest active invite with this label is used.
+    /// </summary>
+    public string YouTubeInviteLabel { get; set; } = "YouTube";
+
+    /// <summary>
+    /// Invite used in YouTube descriptions when no active invite carries
+    /// <see cref="YouTubeInviteLabel"/>. Default "https://discord.gg/189th".
+    /// </summary>
+    public string YouTubeFallbackInviteUrl { get; set; } = "https://discord.gg/189th";
+
+    /// <summary>
+    /// The clan blurb in the footer of YouTube descriptions; <c>{invite}</c> is
+    /// replaced with the invite link. Blank leaves the footer at the credit line.
+    /// </summary>
+    public string YouTubeDescriptionAbout { get; set; } = """
+        Want to be part of the organized chaos? Come squad up with the 189th.
+
+        We're an active gaming clan across many games: squads on comms, regular
+        clan events, ranks you earn by showing up, and a crew that makes every match
+        more fun, win or lose. PC and all consoles welcome.
+
+        Join the clan on Discord: {invite}
+        Learn more: https://189th-clan.com
+        """;
+
+    /// <summary>
     /// Upscale clips whose shorter side is below
     /// <see cref="VideoUploadUpscaleTargetSize"/> before sending them to YouTube.
     /// YouTube encodes 1440p-and-up uploads with a higher-quality codec (VP9/AV1)
