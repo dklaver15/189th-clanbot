@@ -241,8 +241,8 @@ public sealed partial class VideoRepostHandler
 
             youtubeId = await _youtube.UploadAsync(fileToUpload, await BuildMetadataAsync(submission));
             await MarkUploadedAsync(submission.Id, youtubeId);
-            await PingPosterAsync(submission.Id);
             if (reply is not null) await RefreshButtonsAsync(reply);
+            await PingPosterAsync(submission.Id);
             await TryRemoveWorkingMessageAsync(working);
         }
         catch (Exception ex) when (youtubeId is not null)

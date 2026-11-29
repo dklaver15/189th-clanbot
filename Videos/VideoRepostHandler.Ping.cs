@@ -29,7 +29,11 @@ public sealed partial class VideoRepostHandler
                 if (!await VideoSubmissionStore.TryMarkPingedAsync(db, rowId, DateTime.UtcNow)) return;
                 v = await db.VideoSubmissions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == rowId);
             }
-            if (v?.OriginalChannelId is not { } channelId) return;
+            if (v?.OriginalChannelId is not { } channelId)
+            {
+                _logger.LogInformation("Video {RowId} has no original post to reply to, so nobody was pinged", rowId);
+                return;
+            }
 
             if (await FetchMessageAsync(channelId, v.OriginalMessageId) is not IUserMessage original)
             {
@@ -39,8 +43,8 @@ public sealed partial class VideoRepostHandler
 
             if (channelId == _config.VideoUploadChannelId
                 && _client?.GetGuild(v.GuildId) is { } guild
-                && guild.GetUser(v.PosterUserId) is { } member
                 && guild.GetChannel(channelId) is { } channel
+                && await FindMemberAsync(guild, v.PosterUserId) is { } member
                 && !member.GetPermissions(channel).ViewChannel)
             {
                 if (!await DmGuard.TrySendAsync(member, text: VideoUploadCard.BuildLiveText(v)))
@@ -49,11 +53,15 @@ public sealed partial class VideoRepostHandler
             }
 
             await original.ReplyAsync(VideoUploadCard.BuildLiveText(v),
-                allowedMentions: new AllowedMentions { UserIds = [v.PosterUserId] });
+                allowedMentions: new AllowedMentions { UserIds = [v.PosterUserId], MentionRepliedUser = false });
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Couldn't tell the poster that video {RowId} is live", rowId);
         }
     }
+
+    /// <summary>The guild member from cache, else from Discord; null when they aren't in the guild.</summary>
+    private static async Task<IGuildUser?> FindMemberAsync(SocketGuild guild, ulong userId) =>
+        guild.GetUser(userId) ?? await ((IGuild)guild).GetUserAsync(userId, CacheMode.AllowDownload);
 }
