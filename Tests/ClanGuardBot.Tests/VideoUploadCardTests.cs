@@ -1,6 +1,6 @@
+using System.Net;
 using ClanGuardBot.Handlers;
 using ClanGuardBot.Models;
-using System.Net;
 using Discord;
 using Discord.Net;
 

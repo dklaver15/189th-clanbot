@@ -23,8 +23,9 @@ namespace ClanGuardBot.Handlers;
 /// native Discord forward re-uploads nothing, but Discord refuses to forward a
 /// post whose attachments add up to too much (error 40005); that post gets the
 /// card on its own, without a forward. Otherwise the bot replies to the forward
-/// with who posted it, a jump link and one "Upload" button per video. Messages without a video are ignored, and with
-/// no upload channel set nothing happens at all.
+/// with who posted it, a jump link and one "Upload" button per video. Messages
+/// without a video are ignored, and with no upload channel set nothing happens
+/// at all.
 ///
 /// Pressing "Upload" (holders of <see cref="BotConfig.VideoUploadRoleId"/>, plus
 /// Administrators) asks whether the clip goes to YouTube as a normal video or
@@ -255,14 +256,14 @@ public sealed partial class VideoRepostHandler
         return Task.CompletedTask;
     }
 
+    /// <summary>Discord's "Message size exceeds maximum allowed" (40005) on a forward.</summary>
+    internal static bool IsForwardTooLarge(HttpException ex) => (int?)ex.DiscordCode == 40005;
+
     /// <summary>
     /// Forwards the member's post to the upload channel, replies to the forward
     /// with the Upload button(s) and saves one row per video. The member's post is
     /// never touched; if a later step fails, the bot's own messages are removed.
     /// </summary>
-    /// <summary>Discord's "Message size exceeds maximum allowed" (40005) on a forward.</summary>
-    internal static bool IsForwardTooLarge(HttpException ex) => (int?)ex.DiscordCode == 40005;
-
     private async Task ForwardAsync(SocketUserMessage msg, SocketTextChannel channel)
     {
         if (_client?.GetChannel(_config.VideoUploadChannelId) is not ITextChannel uploadChannel)
