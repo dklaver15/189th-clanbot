@@ -1,5 +1,6 @@
 using ClanGuardBot.Handlers;
 using ClanGuardBot.Models;
+using Discord;
 
 namespace ClanGuardBot.Tests;
 
@@ -50,4 +51,26 @@ public class UploadIdsTests
     [InlineData("vidupf:1:2:3:v")]
     public void Malformed_publish_choice_ids_are_rejected(string id) =>
         Assert.False(VideoRepostHandler.TryParsePublishChoice(id, out _, out _));
+
+    [Fact]
+    public void The_publish_choice_offers_both_buttons_when_the_queue_has_room()
+    {
+        var (text, components) = VideoRepostHandler.PublishChoice(12, "Thu Nov 19, 11:00 AM ET");
+
+        Assert.Equal("Publish it on YouTube now, or add it to the upload queue?", text);
+        var buttons = components.Components.OfType<ActionRowComponent>().SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
+        Assert.Equal(new[] { "vidupq:12:now", "vidupq:12:queue" }, buttons.Select(b => b.CustomId));
+        Assert.Equal("Add to queue (next slot Thu Nov 19, 11:00 AM ET)", buttons[1].Label);
+    }
+
+    [Fact]
+    public void The_publish_choice_offers_only_publish_now_when_the_disk_is_low()
+    {
+        var (text, components) = VideoRepostHandler.PublishChoice(12, queueSlot: null);
+
+        Assert.Contains("low on disk space", text);
+        var button = Assert.Single(components.Components.OfType<ActionRowComponent>().SelectMany(r => r.Components).OfType<ButtonComponent>());
+        Assert.Equal("vidupq:12:now", button.CustomId);
+        Assert.Equal("Publish now", button.Label);
+    }
 }

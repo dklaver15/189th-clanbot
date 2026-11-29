@@ -559,7 +559,7 @@ public sealed partial class VideoRepostHandler
         // hold the queue lock.
         var result = await InQueueLockAsync(db => VideoSubmissionStore.MarkOriginalDeletedAsync(db, originalMessageId));
 
-        foreach (var file in result.QueuedFiles) TryDeleteFile(file);
+        foreach (var (rowId, file) in result.QueuedFiles) DeleteQueuedFiles(rowId, file);
 
         foreach (var (channelId, messageId) in result.Replies)
         {
@@ -633,16 +633,24 @@ public sealed partial class VideoRepostHandler
     }
 
     /// <summary>True only when Discord confirms the message is gone; a failed check counts as still there.</summary>
-    private async Task<bool> OriginalConfirmedGoneAsync(ulong channelId, ulong messageId)
+    private async Task<bool> OriginalConfirmedGoneAsync(ulong channelId, ulong messageId) =>
+        (await CheckOriginalAsync(channelId, messageId)).Gone;
+
+    /// <summary>
+    /// Fetches the member's post once. Gone only when Discord confirms it; a failed
+    /// check counts as still there, with no message to look at.
+    /// </summary>
+    private async Task<(bool Gone, IMessage? Message)> CheckOriginalAsync(ulong channelId, ulong messageId)
     {
         try
         {
-            return await FetchMessageAsync(channelId, messageId) is null;
+            var message = await FetchMessageAsync(channelId, messageId);
+            return (message is null, message);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Could not check whether original {MessageId} still exists", messageId);
-            return false;
+            return (false, null);
         }
     }
 
@@ -777,7 +785,7 @@ public sealed partial class VideoRepostHandler
         if (ResolveAttachmentIndex(names, submission.AttachmentIndex, submission.FileName) is { } index)
             return original.Attachments.ElementAt(index);
 
-        if (!names.Contains(submission.FileName))
+        if (ClipRemovedFromPost(names, submission.AttachmentIndex, submission.FileName))
             throw new OriginalDeletedException("This clip was removed from the original post, so it can't be uploaded.");
         throw new InvalidOperationException(
             "The original post was edited and this clip can't be told apart from another one with the same name.");
@@ -797,6 +805,14 @@ public sealed partial class VideoRepostHandler
         var matches = Enumerable.Range(0, fileNames.Count).Where(i => fileNames[i] == storedFileName).ToList();
         return matches.Count == 1 ? matches[0] : null;
     }
+
+    /// <summary>
+    /// True when the member edited the stored video out of their post: it can't be
+    /// found (<see cref="ResolveAttachmentIndex"/>) and no attachment has its name.
+    /// Same-named clips that can't be told apart don't count as removed.
+    /// </summary>
+    internal static bool ClipRemovedFromPost(IReadOnlyList<string> fileNames, int storedIndex, string storedFileName) =>
+        ResolveAttachmentIndex(fileNames, storedIndex, storedFileName) is null && !fileNames.Contains(storedFileName);
 
     /// <summary>REST fetch (bypassing the gateway cache); null if the message is gone.</summary>
     private async Task<IMessage?> FetchMessageAsync(ulong channelId, ulong messageId)

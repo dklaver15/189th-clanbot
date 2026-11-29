@@ -213,4 +213,18 @@ public class VideoQueuePanelTests
     [InlineData("vidup:7")]
     public void Other_ids_are_not_controls(string customId) =>
         Assert.False(VideoQueuePanel.TryParseControl(customId, out _, out _));
+
+    [Fact]
+    public void The_schedule_reply_shows_the_times_the_next_three_slots_and_the_edit_button()
+    {
+        var (content, components) = VideoQueuePanel.BuildScheduleReply(
+            [new TimeOnly(11, 0), new TimeOnly(19, 0)], Slots(3), Zone);
+
+        Assert.Contains("11:00 AM, 7:00 PM", content);
+        Assert.Contains("Eastern", content);
+        Assert.Contains("Thu Nov 19, 11:00 AM ET, Thu Nov 19, 7:00 PM ET, Fri Nov 20, 3:00 AM ET", content);
+        var button = Assert.Single(Buttons(components));
+        Assert.Equal("vidq:sched", button.CustomId);
+        Assert.Equal("Edit schedule", button.Label);
+    }
 }

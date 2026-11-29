@@ -35,7 +35,7 @@ public sealed partial class VideoRepostHandler
     // content is built inside, so the last edit always shows the latest state.
     private readonly SemaphoreSlim _panelLock = new(1, 1);
 
-    /// <summary><c>/youtube schedule</c>: opens the schedule editor.</summary>
+    /// <summary><c>/youtube schedule</c>: shows the schedule and the next slots, with an Edit button.</summary>
     public static SlashCommandProperties BuildYouTubeCommand() =>
         new SlashCommandBuilder()
             .WithName(YouTubeCommandName)
@@ -225,7 +225,9 @@ public sealed partial class VideoRepostHandler
             return;
         }
         if (await RefuseNonMediaTeamAsync(command)) return;
-        await command.RespondWithModalAsync(await BuildScheduleFormAsync());
+        var (content, components) = VideoQueuePanel.BuildScheduleReply(
+            await ScheduleTimesAsync(), await NextSlotsAsync(3), ScheduleZone);
+        await command.RespondAsync(content, components: components, ephemeral: true, allowedMentions: AllowedMentions.None);
     }
 
     /// <summary>A pick from the Queue panel: the clip's line and, unless it's uploading now, its controls.</summary>

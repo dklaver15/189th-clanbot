@@ -209,9 +209,9 @@ public class VideoSubmissionStoreTests
         await using (var db = test.NewContext())
             result = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100);
 
-        Assert.Equal(new[] { "q10.mp4" }, result.QueuedFiles);
         Assert.Equal(new[] { (UploadChannel, 10ul) }, result.Replies);
         var gone = await RowAsync(test, 10, 0);
+        Assert.Equal(new[] { (gone.Id, "q10.mp4") }, result.QueuedFiles);
         Assert.Equal(VideoSubmissionStatus.OriginalDeleted, gone.Status);
         Assert.Null(gone.QueuePosition);
         Assert.Null(gone.QueuedFilePath);

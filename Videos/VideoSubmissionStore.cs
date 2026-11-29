@@ -6,7 +6,7 @@ namespace ClanGuardBot.Services;
 
 /// <summary>What <see cref="VideoSubmissionStore.MarkOriginalDeletedAsync"/> changed: replies to withdraw or redraw, and queued clip files to delete.</summary>
 internal sealed record OriginalDeletedResult(
-    IReadOnlyList<(ulong ChannelId, ulong MessageId)> Replies, IReadOnlyList<string> QueuedFiles);
+    IReadOnlyList<(ulong ChannelId, ulong MessageId)> Replies, IReadOnlyList<(int RowId, string Path)> QueuedFiles);
 
 /// <summary>
 /// State changes on <see cref="VideoSubmission"/> rows. Each is one UPDATE guarded
@@ -54,7 +54,7 @@ internal static class VideoSubmissionStore
     /// The member's post <paramref name="originalMessageId"/> is gone: marks its
     /// videos that are still Pending, or Queued and not mid-upload, as OriginalDeleted.
     /// Queued ones leave the queue (the rest is renumbered) and their files come back
-    /// in <see cref="OriginalDeletedResult.QueuedFiles"/> for the caller to delete.
+    /// (with their row ids) in <see cref="OriginalDeletedResult.QueuedFiles"/> for the caller to delete.
     /// Uploading, Uploaded and locked Queued videos, and old reposts (no
     /// OriginalChannelId), are left alone. Replies are the bot messages (channel,
     /// message) to withdraw or redraw.
@@ -85,12 +85,12 @@ internal static class VideoSubmissionStore
 
         // Queued clips leave only through RemoveAsync (which renumbers and hands back
         // the file); the bulk update below is for Pending rows alone.
-        var files = new List<string>();
+        var files = new List<(int RowId, string Path)>();
         await VideoQueueStore.InTransactionAsync(db, async () =>
         {
             foreach (var id in queuedIds)
                 if (await VideoQueueStore.RemoveAsync(db, id, VideoSubmissionStatus.OriginalDeleted) is { } file)
-                    files.Add(file);
+                    files.Add((id, file));
 
             await pending.ExecuteUpdateAsync(s => s.SetProperty(v => v.Status, VideoSubmissionStatus.OriginalDeleted));
         });

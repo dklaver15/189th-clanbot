@@ -39,6 +39,11 @@ public sealed partial class VideoRepostHandler
     private const string ExpiredChoiceMessage =
         "That choice isn't open any more. If the clip's Upload button is live, you can start again.";
 
+    private const string LowDiskMessage =
+        "The server is low on disk space, so clips can't be queued right now.";
+
+    private const string ClipRemovedFromPostReason = "This clip was removed from the original post.";
+
     private readonly SemaphoreSlim _queueLock = new(1, 1);
 
     // Claimed clips waiting for Publish now or Add to queue, by row id.
@@ -94,6 +99,22 @@ public sealed partial class VideoRepostHandler
     // ─── The choice ──────────────────────────────────────────────────
 
     /// <summary>
+    /// The private choice for row <paramref name="rowId"/>: Publish now and Add to queue,
+    /// with <paramref name="queueSlot"/> the slot it would take at the end of the queue.
+    /// Null when the server is too low on disk to queue, so only Publish now is offered.
+    /// </summary>
+    internal static (string Text, MessageComponent Components) PublishChoice(int rowId, string? queueSlot)
+    {
+        var buttons = new ComponentBuilder()
+            .WithButton("Publish now", BuildPublishChoiceId(rowId, queue: false), ButtonStyle.Primary);
+        if (queueSlot is null)
+            return ($"{LowDiskMessage} Publish it on YouTube now?", buttons.Build());
+
+        buttons.WithButton($"Add to queue (next slot {queueSlot})", BuildPublishChoiceId(rowId, queue: true), ButtonStyle.Secondary);
+        return ("Publish it on YouTube now, or add it to the upload queue?", buttons.Build());
+    }
+
+    /// <summary>
     /// After the claim: offers Publish now and Add to queue privately, and releases
     /// the claim if no pick comes within <see cref="PublishChoiceTimeout"/>.
     /// </summary>
@@ -109,19 +130,15 @@ public sealed partial class VideoRepostHandler
                 ?? throw new InvalidOperationException("Submission row vanished after claim.");
             rowId = row.Id;
 
-            // The slot this clip would take at the end of the queue.
-            var slot = await SlotForAsync(row.GuildId, position: null);
-
-            var buttons = new ComponentBuilder()
-                .WithButton("Publish now", BuildPublishChoiceId(rowId, queue: false), ButtonStyle.Primary)
-                .WithButton($"Add to queue (next slot {UploadSchedule.FormatSlot(slot, ScheduleZone)})",
-                    BuildPublishChoiceId(rowId, queue: true), ButtonStyle.Secondary)
-                .Build();
+            // The slot this clip would take at the end of the queue, when there's room to queue it.
+            string? queueSlot = null;
+            if (HasRoomToQueue(QueueDirectory()))
+                queueSlot = UploadSchedule.FormatSlot(await SlotForAsync(row.GuildId, position: null), ScheduleZone);
+            var (text, buttons) = PublishChoice(rowId, queueSlot);
 
             _pendingPublishes[rowId] = pending;
             offered = true;
-            pending.ChoiceMessage = await modal.FollowupAsync(
-                "Publish it on YouTube now, or add it to the upload queue?", components: buttons, ephemeral: true);
+            pending.ChoiceMessage = await modal.FollowupAsync(text, components: buttons, ephemeral: true);
         }
         catch (Exception ex)
         {
@@ -143,12 +160,13 @@ public sealed partial class VideoRepostHandler
             await Task.Delay(PublishChoiceTimeout);
             if (!_pendingPublishes.TryRemove(new KeyValuePair<int, PendingPublish>(rowId, pending))) return;
 
-            var released = await TryReleaseClaimAsync(pending.MessageId, pending.Index, "No choice made in time.");
-            if (pending.Reply is not null) await RefreshButtonsAsync(pending.Reply);
+            var (released, originalDeleted) = await ReleaseUnusedClaimAsync(
+                pending.MessageId, pending.Index, "No choice made in time.", pending.Reply);
             await TryClearChoiceAsync(pending);
-            await TryFollowupAsync(pending.Modal, released
-                ? "No choice made in 10 minutes, so the Upload button is live again."
-                : $"No choice made in 10 minutes. {ClaimStuckNote}");
+            await TryFollowupAsync(pending.Modal,
+                !released ? $"No choice made in 10 minutes. {ClaimStuckNote}"
+                : originalDeleted ? $"No choice made in 10 minutes. {OriginalDeletedMessage}"
+                : "No choice made in 10 minutes, so the Upload button is live again.");
         }
         catch (Exception ex)
         {
@@ -186,9 +204,41 @@ public sealed partial class VideoRepostHandler
         await TryClearChoiceAsync(pending);
 
         if (queue)
-            await RunAddToQueueAsync(component, pending);
+            await RunAddToQueueAsync(component, rowId, pending);
         else
             await RunPublishNowAsync(component, pending.MessageId, pending.Index, pending.Settings, pending.Reply);
+    }
+
+    /// <summary>
+    /// Add to queue was picked, but the disk filled up since the choice was offered:
+    /// the claim stays and Publish now is offered again on its own, still under the
+    /// choice's timeout. If that can't be sent, the claim is released.
+    /// </summary>
+    private async Task ReofferPublishNowAsync(SocketInteraction interaction, int rowId, PendingPublish pending)
+    {
+        var (text, buttons) = PublishChoice(rowId, queueSlot: null);
+        _pendingPublishes[rowId] = pending;
+        try
+        {
+            pending.ChoiceMessage = await interaction.FollowupAsync(text, components: buttons, ephemeral: true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not offer Publish now again for video {RowId}", rowId);
+            // The earlier timeout may have taken the entry already; then it owns the release.
+            if (!_pendingPublishes.TryRemove(new KeyValuePair<int, PendingPublish>(rowId, pending))) return;
+
+            var (released, originalDeleted) = await ReleaseUnusedClaimAsync(
+                pending.MessageId, pending.Index, "Not enough free disk space to queue the clip.", pending.Reply);
+            await TryFollowupAsync(interaction,
+                !released ? $"{LowDiskMessage}\n{ClaimStuckNote}"
+                : originalDeleted ? OriginalDeletedMessage
+                : $"{LowDiskMessage} The Upload button is live again.");
+            return;
+        }
+
+        // The first timeout may have come while the entry was out, and then it gave up.
+        _ = Task.Run(() => ExpirePublishChoiceAsync(rowId, pending));
     }
 
     /// <summary>Takes the buttons off the choice message, so a stale one can't be pressed. Never throws.</summary>
@@ -210,19 +260,16 @@ public sealed partial class VideoRepostHandler
     /// <summary>
     /// Add to queue, for a claimed clip: prepare it exactly as Publish now would,
     /// keep the file in the queue folder and put the clip at the end of the queue.
-    /// Nothing goes to YouTube here. A failure releases the claim, as Publish now's does.
+    /// Nothing goes to YouTube here. A failure releases the claim, as Publish now's does;
+    /// too little disk space offers Publish now again instead.
     /// </summary>
-    private async Task RunAddToQueueAsync(SocketInteraction interaction, PendingPublish pending)
+    private async Task RunAddToQueueAsync(SocketInteraction interaction, int rowId, PendingPublish pending)
     {
         var (messageId, index, reply) = (pending.MessageId, pending.Index, pending.Reply);
         var queueDir = QueueDirectory();
         if (!HasRoomToQueue(queueDir))
         {
-            const string LowDisk =
-                "The server is low on disk space, so clips can't be queued right now. Use Publish now instead.";
-            var released = await TryReleaseClaimAsync(messageId, index, "Not enough free disk space to queue the clip.");
-            if (reply is not null) await RefreshButtonsAsync(reply);
-            await TryFollowupAsync(interaction, released ? LowDisk : $"{LowDisk}\n{ClaimStuckNote}");
+            await ReofferPublishNowAsync(interaction, rowId, pending);
             return;
         }
 
@@ -245,7 +292,6 @@ public sealed partial class VideoRepostHandler
             queuedFile = Path.Combine(queueDir, submission.Id + Path.GetExtension(file));
             File.Move(file, queuedFile, overwrite: true);
 
-            var rowId = submission.Id;
             var path = queuedFile;
             position = await InQueueLockAsync(db => VideoQueueStore.TryQueueAsync(db, rowId, path, DateTime.UtcNow))
                 ?? throw new InvalidOperationException("The clip was no longer being uploaded, so it wasn't queued.");
@@ -303,9 +349,10 @@ public sealed partial class VideoRepostHandler
 
     /// <summary>
     /// Uploads a queued clip now (its slot, or Publish now from the queue). The
-    /// member's post is checked first: gone, and the clip leaves the queue. Then
-    /// the clip is locked, its kept file uploaded, and on success marked uploaded,
-    /// its file deleted, its card turned into the link and the member pinged. On
+    /// member's post is checked first: gone, or the clip edited out of it, and the
+    /// clip leaves the queue. Then the clip is locked, its kept file uploaded, and on
+    /// success marked uploaded, its file deleted, its card turned into the link and
+    /// the member pinged. On
     /// failure it's unlocked and stays in the queue. A clip that reached YouTube
     /// before but wasn't marked uploaded is only completed, never uploaded again.
     /// True when the clip is now up. Never throws. Callers must not hold the queue lock.
@@ -331,12 +378,22 @@ public sealed partial class VideoRepostHandler
             }
 
             // Before the lock: the deletion handling leaves a locked clip alone.
-            if (row.OriginalChannelId is { } originalChannelId
-                && await OriginalConfirmedGoneAsync(originalChannelId, row.OriginalMessageId))
+            if (row.OriginalChannelId is { } originalChannelId)
             {
-                _logger.LogInformation("The original post of queued video {RowId} is gone, so it left the queue", rowId);
-                await MarkOriginalDeletedAsync(row.OriginalMessageId);
-                return false;
+                var (gone, original) = await CheckOriginalAsync(originalChannelId, row.OriginalMessageId);
+                if (gone)
+                {
+                    _logger.LogInformation("The original post of queued video {RowId} is gone, so it left the queue", rowId);
+                    await MarkOriginalDeletedAsync(row.OriginalMessageId);
+                    return false;
+                }
+                if (original is not null && ClipRemovedFromPost(
+                        original.Attachments.Select(a => a.Filename).ToList(), row.AttachmentIndex, row.FileName))
+                {
+                    _logger.LogInformation("Queued video {RowId} was removed from its original post, so it left the queue", rowId);
+                    await DropRemovedClipAsync(row);
+                    return false;
+                }
             }
 
             locked = await InQueueLockAsync(db => VideoQueueStore.TryLockAsync(db, rowId, DateTime.UtcNow), ct);
@@ -354,6 +411,31 @@ public sealed partial class VideoRepostHandler
 
         await TryRefreshPanelsAsync();
         return await UploadLockedAsync(locked, ct);
+    }
+
+    /// <summary>
+    /// A queued clip the member edited out of their post: it leaves the queue as
+    /// OriginalDeleted, its file is deleted, its card redrawn (or withdrawn, as for a
+    /// deleted post, when nothing from it is left) and the panels refreshed. A clip
+    /// that started uploading or left the queue meanwhile is left alone.
+    /// </summary>
+    private async Task DropRemovedClipAsync(VideoSubmission row)
+    {
+        var file = await InQueueLockAsync(db => VideoQueueStore.RemoveAsync(
+            db, row.Id, VideoSubmissionStatus.OriginalDeleted, ClipRemovedFromPostReason));
+        if (file is null) return;
+
+        DeleteQueuedFiles(row);
+        try
+        {
+            if (await FetchMessageAsync(row.ChannelId, row.MessageId) is IUserMessage card)
+                await WithdrawOrRedrawAsync(card);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not update the card of queued video {RowId} after it left the queue", row.Id);
+        }
+        await TryRefreshPanelsAsync();
     }
 
     /// <summary>The upload half of <see cref="PublishQueuedAsync"/>, for a clip this call locked. Never throws.</summary>
@@ -441,18 +523,22 @@ public sealed partial class VideoRepostHandler
     /// The queued clip's file: where the row says, or, when the queue folder has
     /// moved since, <c>{rowId}{ext}</c> in the current folder. Null when neither exists.
     /// </summary>
-    private string? ResolveQueuedFile(VideoSubmission row)
+    private string? ResolveQueuedFile(VideoSubmission row) => ResolveQueuedFile(row.Id, row.QueuedFilePath);
+
+    private string? ResolveQueuedFile(int rowId, string? storedPath)
     {
-        if (row.QueuedFilePath is { } stored && File.Exists(stored)) return stored;
-        var moved = Path.Combine(QueueDirectory(), row.Id + Path.GetExtension(row.QueuedFilePath ?? ""));
+        if (storedPath is not null && File.Exists(storedPath)) return storedPath;
+        var moved = Path.Combine(QueueDirectory(), rowId + Path.GetExtension(storedPath ?? ""));
         return File.Exists(moved) ? moved : null;
     }
 
-    /// <summary>Deletes a queued clip's file wherever it is (see <see cref="ResolveQueuedFile"/>).</summary>
-    private void DeleteQueuedFiles(VideoSubmission row)
+    /// <summary>Deletes a queued clip's file wherever it is (see <see cref="ResolveQueuedFile(VideoSubmission)"/>).</summary>
+    private void DeleteQueuedFiles(VideoSubmission row) => DeleteQueuedFiles(row.Id, row.QueuedFilePath);
+
+    private void DeleteQueuedFiles(int rowId, string? storedPath)
     {
-        TryDeleteFile(row.QueuedFilePath);
-        TryDeleteFile(ResolveQueuedFile(row));
+        TryDeleteFile(storedPath);
+        TryDeleteFile(ResolveQueuedFile(rowId, storedPath));
     }
 
     // ─── Schedule ────────────────────────────────────────────────────
@@ -651,14 +737,44 @@ public sealed partial class VideoRepostHandler
         }
     }
 
-    /// <summary>Releases a claimed clip back to Pending, retrying once. False (logged) when it couldn't.</summary>
-    private async Task<bool> TryReleaseClaimAsync(ulong messageId, int index, string reason)
+    /// <summary>
+    /// Releases a claimed clip nobody went on to upload (no pick in time, or the choice
+    /// couldn't be offered again): back to Pending, or OriginalDeleted when the member's
+    /// post is confirmed gone, as <see cref="ReleaseFailedClaimAsync"/> decides. The card
+    /// is redrawn, or withdrawn for a deleted post. Released is false (logged) when the
+    /// release couldn't be saved.
+    /// </summary>
+    private async Task<(bool Released, bool OriginalDeleted)> ReleaseUnusedClaimAsync(
+        ulong messageId, int index, string reason, IUserMessage? reply)
+    {
+        var originalDeleted = false;
+        try
+        {
+            if (await LoadAsync(messageId, index) is { OriginalChannelId: { } originalChannelId } row)
+                originalDeleted = await OriginalConfirmedGoneAsync(originalChannelId, row.OriginalMessageId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not check the original post of upload message {MessageId} attachment {Index}", messageId, index);
+        }
+
+        var released = await TryReleaseClaimAsync(messageId, index, reason, originalDeleted);
+        if (reply is not null)
+        {
+            if (released && originalDeleted) await WithdrawOrRedrawAsync(reply);
+            else await RefreshButtonsAsync(reply);
+        }
+        return (released, originalDeleted);
+    }
+
+    /// <summary>Releases a claimed clip (to Pending, or OriginalDeleted), retrying once. False (logged) when it couldn't.</summary>
+    private async Task<bool> TryReleaseClaimAsync(ulong messageId, int index, string reason, bool originalDeleted)
     {
         var (ok, _) = await TryWithRetriesAsync(async () =>
         {
             using var scope = _services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-            return await VideoSubmissionStore.ReleaseFailedUploadAsync(db, messageId, index, reason, false);
+            return await VideoSubmissionStore.ReleaseFailedUploadAsync(db, messageId, index, reason, originalDeleted);
         }, 2, "Releasing the claim on upload message {MessageId}", messageId);
         return ok;
     }

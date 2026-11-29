@@ -40,4 +40,24 @@ public class AttachmentResolutionTests
     {
         Assert.Equal(1, VideoRepostHandler.ResolveAttachmentIndex(["clip.mp4", "clip.mp4"], 1, "clip.mp4"));
     }
+
+    [Fact]
+    public void A_clip_the_member_removed_counts_as_removed()
+    {
+        Assert.True(VideoRepostHandler.ClipRemovedFromPost(["b.mp4"], 0, "a.mp4"));
+        Assert.True(VideoRepostHandler.ClipRemovedFromPost([], 0, "a.mp4"));
+    }
+
+    [Fact]
+    public void A_clip_still_in_the_post_does_not_count_as_removed()
+    {
+        Assert.False(VideoRepostHandler.ClipRemovedFromPost(["a.mp4", "b.mp4"], 1, "b.mp4"));
+        Assert.False(VideoRepostHandler.ClipRemovedFromPost(["b.mp4"], 1, "b.mp4"));
+    }
+
+    [Fact]
+    public void Same_named_clips_that_cannot_be_told_apart_do_not_count_as_removed()
+    {
+        Assert.False(VideoRepostHandler.ClipRemovedFromPost(["clip.mp4", "clip.mp4"], 2, "clip.mp4"));
+    }
 }

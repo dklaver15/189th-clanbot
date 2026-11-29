@@ -149,11 +149,25 @@ internal static class VideoQueuePanel
         // A long problem (or config label) is cut from the end, so the message always fits.
         content = Cut(content, MaxContentLength);
 
-        var components = new ComponentBuilder()
-            .WithButton("Edit schedule", ScheduleButtonId, ButtonStyle.Secondary, new Emoji("🕒"))
-            .Build();
-        return (content, components);
+        return (content, EditScheduleButton());
     }
+
+    /// <summary>
+    /// The private <c>/youtube schedule</c> reply: the times (Eastern), the next slots
+    /// and the Edit schedule button.
+    /// </summary>
+    public static (string Content, MessageComponent Components) BuildScheduleReply(
+        IReadOnlyList<TimeOnly> times, IReadOnlyList<DateTime> nextSlots, TimeZoneInfo zone)
+    {
+        var schedule = string.Join(", ", times.Select(t => t.ToString("h:mm tt", CultureInfo.InvariantCulture)));
+        var content = $"**Schedule:** queued clips go up every day at **{schedule}** Eastern.\n" +
+            $"**Next slots:** {string.Join(", ", nextSlots.Select(s => UploadSchedule.FormatSlot(s, zone)))}";
+        return (content, EditScheduleButton());
+    }
+
+    private static MessageComponent EditScheduleButton() => new ComponentBuilder()
+        .WithButton("Edit schedule", ScheduleButtonId, ButtonStyle.Secondary, new Emoji("🕒"))
+        .Build();
 
     // ─── Controls ────────────────────────────────────────────────────
 
