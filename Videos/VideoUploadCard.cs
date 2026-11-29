@@ -25,7 +25,11 @@ internal static class VideoUploadCard
     public static string BuildText(VideoSubmission video, bool originalDeleted, bool tooBig = false)
     {
         var jumpUrl = $"https://discord.com/channels/{video.GuildId}/{video.OriginalChannelId}/{video.OriginalMessageId}";
-        var text = $"🎬 Clip by <@{video.PosterUserId}> in <#{video.OriginalChannelId}> · [Jump to post]({jumpUrl})";
+        // A clip posted straight into the upload channel: the card replies to it, so
+        // there is no channel to name and no link to follow.
+        var text = video.OriginalChannelId == video.ChannelId
+            ? $"🎬 Clip by <@{video.PosterUserId}>"
+            : $"🎬 Clip by <@{video.PosterUserId}> in <#{video.OriginalChannelId}> · [Jump to post]({jumpUrl})";
         if (originalDeleted) text += "\n" + OriginalDeletedLine;
         if (tooBig) text += "\n" + TooBigLine;
         return text;

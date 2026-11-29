@@ -37,6 +37,14 @@ public class VideoUploadCardTests
     }
 
     [Fact]
+    public void A_clip_posted_in_the_upload_channel_has_no_channel_or_jump_link()
+    {
+        var v = Video(0);
+        v.OriginalChannelId = v.ChannelId;
+        Assert.Equal("🎬 Clip by <@42>", VideoUploadCard.BuildText(v, originalDeleted: false));
+    }
+
+    [Fact]
     public void An_uploading_video_gets_a_disabled_button()
     {
         var b = One(Video(0, VideoSubmissionStatus.Uploading));

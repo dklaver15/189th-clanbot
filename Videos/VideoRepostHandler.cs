@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using ClanGuardBot.Data;
 using ClanGuardBot.Models;
 using ClanGuardBot.Services;
@@ -223,7 +224,8 @@ public sealed partial class VideoRepostHandler
         if (message is not SocketUserMessage msg) return Task.CompletedTask;
         if (msg.Author.IsBot || msg.Author.IsWebhook) return Task.CompletedTask;
         if (msg.Channel is not SocketTextChannel channel) return Task.CompletedTask;
-        if (!_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
+        var direct = _config.VideoUploadChannelId != 0 && channel.Id == _config.VideoUploadChannelId;
+        if (!direct && !_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
         if (!msg.Attachments.Any(IsVideo)) return Task.CompletedTask;
 
         if (_config.VideoUploadChannelId == 0)
@@ -241,12 +243,12 @@ public sealed partial class VideoRepostHandler
         {
             try
             {
-                await ForwardAsync(msg, channel);
+                if (direct) await ReplyInPlaceAsync(msg, channel);
+                else await ForwardAsync(msg, channel);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Forwarding video post {MessageId} from #{Channel} to the upload channel failed",
-                    msg.Id, channel.Name);
+                _logger.LogError(ex, "Handling video post {MessageId} in #{Channel} failed", msg.Id, channel.Name);
             }
             finally
             {
@@ -376,6 +378,124 @@ public sealed partial class VideoRepostHandler
     }
 
     /// <summary>
+    /// The member credited for a clip posted straight into the upload channel: the
+    /// first user mentioned in the post (in content order) who is not a bot,
+    /// otherwise the poster. Role, @everyone and @here mentions never count.
+    /// </summary>
+    internal static ulong CreditedUserId(string rawContent, ulong authorId, Func<ulong, bool> isBot)
+    {
+        foreach (Match m in UserMentionRegex().Matches(rawContent))
+        {
+            if (ulong.TryParse(m.Groups[1].ValueSpan, out var id) && !isBot(id)) return id;
+        }
+        return authorId;
+    }
+
+    /// <summary>
+    /// The post text kept for the YouTube description: the credited member's own
+    /// mention is dropped (the credit line names them), other known tokens become
+    /// readable names via <paramref name="tokenNames"/>, and any leftover mention
+    /// or channel token is removed.
+    /// </summary>
+    internal static string DirectPostText(string rawContent, ulong creditedUserId, IReadOnlyDictionary<string, string> tokenNames)
+    {
+        var text = rawContent
+            .Replace($"<@{creditedUserId}>", "")
+            .Replace($"<@!{creditedUserId}>", "");
+        foreach (var (token, name) in tokenNames) text = text.Replace(token, name);
+        text = LeftoverTokenRegex().Replace(text, "");
+
+        var lines = text.Replace("\r\n", "\n").Split('\n')
+            .Select(l => SpaceRunRegex().Replace(l, " ").Trim())
+            .ToList();
+        while (lines.Count > 0 && lines[0].Length == 0) lines.RemoveAt(0);
+        while (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+        return string.Join("\n", lines);
+    }
+
+    [GeneratedRegex(@"<@!?(\d+)>")] private static partial Regex UserMentionRegex();
+    [GeneratedRegex(@"<[@#][^>]*>")] private static partial Regex LeftoverTokenRegex();
+    [GeneratedRegex(@" {2,}")] private static partial Regex SpaceRunRegex();
+
+    /// <summary>
+    /// A clip posted straight into the upload channel: replies to the post with the
+    /// Upload button(s), crediting a mentioned member when there is one, and saves one
+    /// row per video. The member's post is never touched.
+    /// </summary>
+    private async Task ReplyInPlaceAsync(SocketUserMessage msg, SocketTextChannel channel)
+    {
+        using (var scope = _services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            if (await db.VideoSubmissions.AnyAsync(v => v.OriginalMessageId == msg.Id)) return;
+        }
+
+        var credited = CreditedUserId(msg.Content ?? string.Empty, msg.Author.Id,
+            id => msg.MentionedUsers.FirstOrDefault(u => u.Id == id)?.IsBot ?? false);
+        IUser creditedUser = credited == msg.Author.Id
+            ? msg.Author
+            : msg.MentionedUsers.FirstOrDefault(u => u.Id == credited) ?? msg.Author;
+        var posterName = (creditedUser as SocketGuildUser)?.DisplayName
+            ?? creditedUser.GlobalName ?? creditedUser.Username;
+
+        var tokens = new Dictionary<string, string>();
+        foreach (var u in msg.MentionedUsers)
+        {
+            var name = "@" + ((u as SocketGuildUser)?.DisplayName ?? u.GlobalName ?? u.Username);
+            tokens[$"<@{u.Id}>"]  = name;
+            tokens[$"<@!{u.Id}>"] = name;
+        }
+        foreach (var r in msg.MentionedRoles)    tokens[$"<@&{r.Id}>"] = "@" + r.Name;
+        foreach (var c in msg.MentionedChannels) tokens[$"<#{c.Id}>"]  = "#" + c.Name;
+
+        var content     = DirectPostText(msg.Content ?? string.Empty, credited, tokens);
+        var attachments = msg.Attachments.ToList();
+        var now         = DateTime.UtcNow;
+        var rows = Enumerable.Range(0, attachments.Count)
+            .Where(i => IsVideo(attachments[i]))
+            .Select(i => new VideoSubmission
+            {
+                GuildId           = channel.Guild.Id,
+                ChannelId         = channel.Id,
+                AttachmentIndex   = i,
+                KeptOriginal      = true,
+                FileName          = attachments[i].Filename,
+                OriginalChannelId = channel.Id,
+                OriginalMessageId = msg.Id,
+                PosterUserId      = credited,
+                PosterName        = posterName,
+                OriginalContent   = content,
+                PostedUtc         = now,
+                Width             = attachments[i].Width,
+                Height            = attachments[i].Height,
+            })
+            .ToList();
+
+        var reply = await msg.ReplyAsync(
+            VideoUploadCard.BuildText(rows[0], originalDeleted: false),
+            allowedMentions: AllowedMentions.None,
+            components: VideoUploadCard.BuildComponents(rows));
+
+        try
+        {
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            foreach (var row in rows) row.MessageId = reply.Id;
+            db.VideoSubmissions.AddRange(rows);
+            await db.SaveChangesAsync();
+        }
+        catch
+        {
+            await TryDeleteAsync(reply);
+            throw;
+        }
+
+        _logger.LogInformation(
+            "Replied with {Count} Upload button(s) to a clip posted in #{Channel} by {User} (post {Original} -> reply {Reply})",
+            rows.Count, channel.Name, posterName, msg.Id, reply.Id);
+    }
+
+    /// <summary>
     /// The member's post is gone: marks its videos that weren't uploaded yet as
     /// OriginalDeleted, then withdraws or redraws each reply (see
     /// <see cref="WithdrawOrRedrawAsync"/>). Returns how many replies changed.
@@ -488,9 +608,13 @@ public sealed partial class VideoRepostHandler
         }
     }
 
+    private bool IsWatchedChannel(ulong channelId) =>
+        _config.VideoRepostChannelIds.Contains(channelId)
+        || (_config.VideoUploadChannelId != 0 && channelId == _config.VideoUploadChannelId);
+
     private Task OnMessageDeleted(Cacheable<IMessage, ulong> message, Cacheable<IMessageChannel, ulong> channel)
     {
-        if (!_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
+        if (!IsWatchedChannel(channel.Id)) return Task.CompletedTask;
 
         _ = Task.Run(() => HandleOriginalDeletedAsync(message.Id));
         return Task.CompletedTask;
@@ -500,7 +624,7 @@ public sealed partial class VideoRepostHandler
     private Task OnMessagesBulkDeleted(
         IReadOnlyCollection<Cacheable<IMessage, ulong>> messages, Cacheable<IMessageChannel, ulong> channel)
     {
-        if (!_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
+        if (!IsWatchedChannel(channel.Id)) return Task.CompletedTask;
 
         var ids = messages.Select(m => m.Id).ToList();
         _ = Task.Run(async () =>
@@ -723,14 +847,16 @@ public sealed partial class VideoRepostHandler
             // with the buttons. Messages from before forwarding (old reposts, and
             // replies left in place under oversized clips) keep their own text.
             var forwarded = rows[0].OriginalChannelId is { } originalChannelId && originalChannelId != rows[0].ChannelId;
+            var direct    = rows[0].OriginalChannelId == rows[0].ChannelId
+                            && rows[0].ChannelId == _config.VideoUploadChannelId;
             var deleted   = rows.Any(r => r.Status == VideoSubmissionStatus.OriginalDeleted);
             await message.ModifyAsync(p =>
             {
                 p.Components = VideoUploadCard.BuildComponents(rows);
-                if (forwarded)
+                if (forwarded || direct)
                 {
                     p.Content         = VideoUploadCard.BuildText(rows[0], deleted,
-                        tooBig: message.Content?.Contains(VideoUploadCard.TooBigLine) == true);
+                        tooBig: forwarded && message.Content?.Contains(VideoUploadCard.TooBigLine) == true);
                     p.AllowedMentions = AllowedMentions.None;
                 }
             });
