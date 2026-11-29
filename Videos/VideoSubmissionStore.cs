@@ -89,6 +89,15 @@ internal static class VideoSubmissionStore
                 .SetProperty(v => v.LastError, error));
     }
 
+    /// <summary>
+    /// Claims the "your clip is live" ping for an uploaded video. True only for the
+    /// call that set it, so the member is told once however many times this runs.
+    /// </summary>
+    public static async Task<bool> TryMarkPingedAsync(BotDbContext db, int rowId, DateTime now) =>
+        await db.VideoSubmissions
+            .Where(v => v.Id == rowId && v.PosterPingedUtc == null && v.Status == VideoSubmissionStatus.Uploaded)
+            .ExecuteUpdateAsync(s => s.SetProperty(v => v.PosterPingedUtc, (DateTime?)now)) == 1;
+
     /// <summary>How many videos the post behind <paramref name="messageId"/> carries. Drives the "(part N)" title suffix.</summary>
     public static Task<int> CountVideosAsync(BotDbContext db, ulong messageId) =>
         db.VideoSubmissions.CountAsync(v => v.MessageId == messageId);

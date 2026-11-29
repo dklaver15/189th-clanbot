@@ -241,6 +241,7 @@ public sealed partial class VideoRepostHandler
 
             youtubeId = await _youtube.UploadAsync(fileToUpload, await BuildMetadataAsync(submission));
             await MarkUploadedAsync(submission.Id, youtubeId);
+            await PingPosterAsync(submission.Id);
             if (reply is not null) await RefreshButtonsAsync(reply);
             await TryRemoveWorkingMessageAsync(working);
         }
@@ -343,8 +344,8 @@ public sealed partial class VideoRepostHandler
     {
         null => "I have no record of this clip, so it can't be uploaded from here.",
         VideoSubmissionStatus.Uploaded when row.Kind == VideoSubmissionKind.Short
-            => $"Already a Short: https://youtube.com/shorts/{row.YouTubeVideoId}",
-        VideoSubmissionStatus.Uploaded => $"Already on YouTube: https://youtu.be/{row.YouTubeVideoId}",
+            => $"Already a Short: {VideoUploadCard.YouTubeUrl(row)}",
+        VideoSubmissionStatus.Uploaded => $"Already on YouTube: {VideoUploadCard.YouTubeUrl(row)}",
         VideoSubmissionStatus.Uploading when row.UploadedByUserId == userId
             => "You're already uploading this one — the button will change to a link when it's done.",
         VideoSubmissionStatus.Uploading

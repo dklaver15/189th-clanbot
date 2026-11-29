@@ -35,6 +35,15 @@ internal static class VideoUploadCard
         return text;
     }
 
+    /// <summary>Where an uploaded clip lives: the Shorts page for a Short, else the plain video link.</summary>
+    public static string YouTubeUrl(VideoSubmission v) => v.Kind == VideoSubmissionKind.Short
+        ? $"https://youtube.com/shorts/{v.YouTubeVideoId}"
+        : $"https://youtu.be/{v.YouTubeVideoId}";
+
+    /// <summary>The message that tells the credited member their clip is up.</summary>
+    public static string BuildLiveText(VideoSubmission v) =>
+        $"<@{v.PosterUserId}> your clip is live on YouTube: {YouTubeUrl(v)}";
+
     /// <summary>
     /// One button per video, in attachment order. Numbered only when the post
     /// carries more than one video. Up to 5 buttons per row (Discord's cap);
@@ -59,11 +68,11 @@ internal static class VideoUploadCard
             {
                 case VideoSubmissionStatus.Uploaded when isShort:
                     builder.WithButton("Watch Short" + suffix, style: ButtonStyle.Link, emote: new Emoji("▶️"),
-                        url: $"https://youtube.com/shorts/{v.YouTubeVideoId}", row: row);
+                        url: YouTubeUrl(v), row: row);
                     break;
                 case VideoSubmissionStatus.Uploaded:
                     builder.WithButton("Watch on YouTube" + suffix, style: ButtonStyle.Link,
-                        url: $"https://youtu.be/{v.YouTubeVideoId}", row: row);
+                        url: YouTubeUrl(v), row: row);
                     break;
                 case VideoSubmissionStatus.Uploading:
                     builder.WithButton((isShort ? "Making Short…" : "Uploading…") + suffix, id,

@@ -156,4 +156,18 @@ public class VideoUploadCardTests
         var ex = new HttpException(HttpStatusCode.BadRequest, request: null!, discordCode: (DiscordErrorCode)code);
         Assert.Equal(expected, VideoRepostHandler.IsForwardTooLarge(ex));
     }
+
+    [Fact]
+    public void BuildLiveText_names_the_member_and_links_a_Short()
+    {
+        var v = Video(0, VideoSubmissionStatus.Uploaded, "xyz", VideoSubmissionKind.Short);
+        Assert.Equal("<@42> your clip is live on YouTube: https://youtube.com/shorts/xyz", VideoUploadCard.BuildLiveText(v));
+    }
+
+    [Fact]
+    public void BuildLiveText_links_a_video()
+    {
+        var v = Video(0, VideoSubmissionStatus.Uploaded, "abc");
+        Assert.Equal("<@42> your clip is live on YouTube: https://youtu.be/abc", VideoUploadCard.BuildLiveText(v));
+    }
 }

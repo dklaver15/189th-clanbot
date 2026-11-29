@@ -291,4 +291,35 @@ public class VideoSubmissionStoreTests
         await using var db = test.NewContext();
         Assert.False(await VideoSubmissionStore.NothingLeftToUploadAsync(db, 10));
     }
+
+    // ─── TryMarkPingedAsync ──────────────────────────────────────────
+
+    [Fact]
+    public async Task TryMarkPinged_only_once()
+    {
+        using var test = new TestDb();
+        await SeedAsync(test, Forwarded(10, 100, 0, VideoSubmissionStatus.Uploaded));
+        var id = (await RowAsync(test, 10, 0)).Id;
+        var now = DateTime.UtcNow;
+
+        await using (var db = test.NewContext())
+            Assert.True(await VideoSubmissionStore.TryMarkPingedAsync(db, id, now));
+        await using (var db = test.NewContext())
+            Assert.False(await VideoSubmissionStore.TryMarkPingedAsync(db, id, now));
+
+        Assert.NotNull((await RowAsync(test, 10, 0)).PosterPingedUtc);
+    }
+
+    [Fact]
+    public async Task TryMarkPinged_ignores_rows_not_uploaded()
+    {
+        using var test = new TestDb();
+        await SeedAsync(test, Forwarded(10, 100, 0, VideoSubmissionStatus.Pending));
+        var id = (await RowAsync(test, 10, 0)).Id;
+
+        await using (var db = test.NewContext())
+            Assert.False(await VideoSubmissionStore.TryMarkPingedAsync(db, id, DateTime.UtcNow));
+
+        Assert.Null((await RowAsync(test, 10, 0)).PosterPingedUtc);
+    }
 }
