@@ -46,6 +46,7 @@ public class UploadScheduleTests
     [InlineData("7:30PM", "19:30")]
     [InlineData("11:00, 11am", "11:00")]
     [InlineData(" 12 am , 12pm ", "00:00, 12:00")]
+    [InlineData("11:00,", "11:00")]
     public void Parses_and_normalises(string input, string formatted)
     {
         Assert.True(UploadSchedule.TryParse(input, out var times, out var error), error);
@@ -58,7 +59,9 @@ public class UploadScheduleTests
     [InlineData("noon")]
     [InlineData("1,2,3,4,5,6,7pm")]
     [InlineData("13pm")]
-    [InlineData("11:00,")]
+    [InlineData(",")]
+    [InlineData("٧pm")]
+    [InlineData("١١:00")]
     public void Refuses_bad_schedules(string input)
     {
         Assert.False(UploadSchedule.TryParse(input, out _, out var error));
@@ -95,4 +98,9 @@ public class UploadScheduleTests
     [Fact]
     public void FormatSlot_reads_in_eastern() =>
         Assert.Equal("Thu Nov 19, 11:00 AM ET", UploadSchedule.FormatSlot(Utc(2026, 11, 19, 16, 0), Zone));
+
+    [Fact]
+    public void A_slot_exactly_now_counts_as_missed() =>
+        Assert.Equal(Utc(2026, 11, 20, 16, 0),
+            UploadSchedule.MissedSlot(Utc(2026, 11, 20, 0, 0), Utc(2026, 11, 20, 16, 0), Times, Zone));
 }

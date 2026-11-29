@@ -11,7 +11,7 @@ public static partial class UploadSchedule
 {
     public const int MaxTimes = 6;
 
-    [GeneratedRegex(@"^(\d{1,2})(?::(\d{2}))?(am|pm)?$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^([0-9]{1,2})(?::([0-9]{2}))?(am|pm)?$", RegexOptions.IgnoreCase)]
     private static partial Regex TimePattern();
 
     /// <summary>
@@ -31,7 +31,7 @@ public static partial class UploadSchedule
         }
 
         var parsed = new List<TimeOnly>();
-        foreach (var piece in text.Split(','))
+        foreach (var piece in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var m = TimePattern().Match(string.Concat(piece.Where(c => !char.IsWhiteSpace(c))));
             var hasMinutes = m.Success && m.Groups[2].Success;
@@ -60,6 +60,12 @@ public static partial class UploadSchedule
                 return false;
             }
             parsed.Add(new TimeOnly(hour, minute));
+        }
+
+        if (parsed.Count == 0)
+        {
+            error = $"No times given. {Hint}";
+            return false;
         }
 
         var result = parsed.Distinct().Order().ToList();
