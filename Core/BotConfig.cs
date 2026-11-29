@@ -2947,6 +2947,12 @@ public class BotConfig
     /// </summary>
     public string YouTubePrivacyStatus { get; set; } = "public";
 
+    /// <summary>IANA zone the upload schedule times are read in. Default "America/New_York".</summary>
+    public string YouTubeScheduleTimeZone { get; set; } = "America/New_York";
+
+    /// <summary>Daily upload times (24-hour HH:mm) used until the Media Team sets their own.</summary>
+    public List<string> YouTubeScheduleDefaultTimes { get; set; } = ["11:00", "19:00"];
+
     /// <summary>YouTube category id for uploads. Default "20" (Gaming).</summary>
     public string YouTubeCategoryId { get; set; } = "20";
 
