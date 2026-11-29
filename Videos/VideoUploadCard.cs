@@ -15,15 +15,20 @@ internal static class VideoUploadCard
 
     public const string OriginalDeletedLine = "🗑️ Original post deleted, so this clip can't be uploaded.";
 
+    public const string TooBigLine = "📦 Too big to forward here, so open the post to watch it.";
+
     /// <summary>
-    /// The reply under a forwarded clip. Every row of one post shares the fields
-    /// used here, so any of them will do.
+    /// The reply under a forwarded clip, or the card on its own when the post
+    /// was too big to forward (<paramref name="tooBig"/>). Every row of one post
+    /// shares the fields used here, so any of them will do.
     /// </summary>
-    public static string BuildText(VideoSubmission video, bool originalDeleted)
+    public static string BuildText(VideoSubmission video, bool originalDeleted, bool tooBig = false)
     {
         var jumpUrl = $"https://discord.com/channels/{video.GuildId}/{video.OriginalChannelId}/{video.OriginalMessageId}";
         var text = $"🎬 Clip by <@{video.PosterUserId}> in <#{video.OriginalChannelId}> · [Jump to post]({jumpUrl})";
-        return originalDeleted ? text + "\n" + OriginalDeletedLine : text;
+        if (originalDeleted) text += "\n" + OriginalDeletedLine;
+        if (tooBig) text += "\n" + TooBigLine;
+        return text;
     }
 
     /// <summary>

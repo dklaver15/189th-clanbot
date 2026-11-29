@@ -1,6 +1,8 @@
 using ClanGuardBot.Handlers;
 using ClanGuardBot.Models;
+using System.Net;
 using Discord;
+using Discord.Net;
 
 namespace ClanGuardBot.Tests;
 
@@ -110,5 +112,40 @@ public class VideoUploadCardTests
             "🎬 Clip by <@42> in <#600> · [Jump to post](https://discord.com/channels/1/600/100)\n" +
             "🗑️ Original post deleted, so this clip can't be uploaded.",
             VideoUploadCard.BuildText(Video(0), originalDeleted: true));
+    }
+
+    [Fact]
+    public void A_card_without_a_forward_says_so()
+    {
+        var text = VideoUploadCard.BuildText(Video(0), originalDeleted: false, tooBig: true);
+        Assert.Contains("[Jump to post](", text);
+        Assert.EndsWith("\n" + VideoUploadCard.TooBigLine, text);
+    }
+
+    [Fact]
+    public void The_too_big_line_follows_the_deleted_line()
+    {
+        var text = VideoUploadCard.BuildText(Video(0), originalDeleted: true, tooBig: true);
+        Assert.EndsWith(VideoUploadCard.OriginalDeletedLine + "\n" + VideoUploadCard.TooBigLine, text);
+    }
+
+    [Theory]
+    [InlineData(8, 2)]
+    [InlineData(10, 2)]
+    public void Eight_and_ten_clips_each_get_a_button(int clips, int rowCount)
+    {
+        var rows = Rows(VideoUploadCard.BuildComponents(Enumerable.Range(0, clips).Select(i => Video(i)).ToList()));
+        Assert.Equal(rowCount, rows.Count);
+        Assert.Equal(clips, rows.Sum(r => r.Count));
+        Assert.Equal("Upload #8", rows[1][2].Label);
+    }
+
+    [Theory]
+    [InlineData(40005, true)]
+    [InlineData(50013, false)]
+    public void Only_the_size_refusal_counts_as_too_large(int code, bool expected)
+    {
+        var ex = new HttpException(HttpStatusCode.BadRequest, request: null!, discordCode: (DiscordErrorCode)code);
+        Assert.Equal(expected, VideoRepostHandler.IsForwardTooLarge(ex));
     }
 }

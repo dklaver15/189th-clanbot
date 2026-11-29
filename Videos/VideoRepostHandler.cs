@@ -20,9 +20,10 @@ namespace ClanGuardBot.Handlers;
 /// ── What it does ──
 /// When a member posts a message carrying at least one video attachment, the
 /// bot leaves the post as it is and forwards it to the upload channel. A
-/// native Discord forward re-uploads nothing, so no size limit applies. It
-/// then replies to the forward with who posted it, a jump link and one
-/// "Upload" button per video. Messages without a video are ignored, and with
+/// native Discord forward re-uploads nothing, but Discord refuses to forward a
+/// post whose attachments add up to too much (error 40005); that post gets the
+/// card on its own, without a forward. Otherwise the bot replies to the forward
+/// with who posted it, a jump link and one "Upload" button per video. Messages without a video are ignored, and with
 /// no upload channel set nothing happens at all.
 ///
 /// Pressing "Upload" (holders of <see cref="BotConfig.VideoUploadRoleId"/>, plus
@@ -259,6 +260,9 @@ public sealed partial class VideoRepostHandler
     /// with the Upload button(s) and saves one row per video. The member's post is
     /// never touched; if a later step fails, the bot's own messages are removed.
     /// </summary>
+    /// <summary>Discord's "Message size exceeds maximum allowed" (40005) on a forward.</summary>
+    internal static bool IsForwardTooLarge(HttpException ex) => (int?)ex.DiscordCode == 40005;
+
     private async Task ForwardAsync(SocketUserMessage msg, SocketTextChannel channel)
     {
         if (_client?.GetChannel(_config.VideoUploadChannelId) is not ITextChannel uploadChannel)
@@ -300,11 +304,17 @@ public sealed partial class VideoRepostHandler
             })
             .ToList();
 
-        IUserMessage forward;
+        IUserMessage? forward = null;
         try
         {
             forward = await uploadChannel.SendMessageAsync(
                 messageReference: new MessageReference(msg.Id, channel.Id, channel.Guild.Id, true, MessageReferenceType.Forward));
+        }
+        catch (HttpException ex) when (IsForwardTooLarge(ex))
+        {
+            _logger.LogInformation(
+                "Video post {MessageId} in #{Channel} is too big to forward; posted the Upload card on its own",
+                msg.Id, channel.Name);
         }
         catch (HttpException)
         {
@@ -320,14 +330,14 @@ public sealed partial class VideoRepostHandler
         try
         {
             reply = await uploadChannel.SendMessageAsync(
-                VideoUploadCard.BuildText(rows[0], originalDeleted: false),
+                VideoUploadCard.BuildText(rows[0], originalDeleted: false, tooBig: forward is null),
                 allowedMentions: AllowedMentions.None,
-                messageReference: new MessageReference(forward.Id),
+                messageReference: forward is null ? null : new MessageReference(forward.Id),
                 components: VideoUploadCard.BuildComponents(rows));
         }
         catch
         {
-            await TryDeleteAsync(forward);
+            if (forward is not null) await TryDeleteAsync(forward);
             throw;
         }
 
@@ -342,7 +352,7 @@ public sealed partial class VideoRepostHandler
         catch
         {
             await TryDeleteAsync(reply);
-            await TryDeleteAsync(forward);
+            if (forward is not null) await TryDeleteAsync(forward);
             throw;
         }
 
@@ -689,7 +699,8 @@ public sealed partial class VideoRepostHandler
                 p.Components = VideoUploadCard.BuildComponents(rows);
                 if (forwarded)
                 {
-                    p.Content         = VideoUploadCard.BuildText(rows[0], deleted);
+                    p.Content         = VideoUploadCard.BuildText(rows[0], deleted,
+                        tooBig: message.Content?.Contains(VideoUploadCard.TooBigLine) == true);
                     p.AllowedMentions = AllowedMentions.None;
                 }
             });
