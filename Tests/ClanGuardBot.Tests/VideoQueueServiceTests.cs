@@ -47,6 +47,18 @@ public class VideoQueueServiceTests
     }
 
     [Fact]
+    public void An_edit_just_before_a_slot_keeps_that_slot()
+    {
+        // At 18:57 ET (23:57 UTC) the team adds 21:00; the marker is the 11:00 slot (16:00 UTC).
+        var last = Utc(10, 16, 0);
+        IReadOnlyList<TimeOnly> edited = [new TimeOnly(11, 0), new TimeOnly(19, 0), new TimeOnly(21, 0)];
+        var rebased = VideoQueueService.RebaseAfterEdit(last, Utc(10, 23, 57), edited, Zone);
+        Assert.Equal(last, rebased);
+        // Just after 19:00 ET (00:00 UTC) the 19:00 slot is due.
+        Assert.Equal(Utc(11, 0, 0), UploadSchedule.MissedSlot(rebased, Utc(11, 0, 0).AddMilliseconds(1), edited, Zone));
+    }
+
+    [Fact]
     public void Rebase_never_moves_the_marker_back() =>
         Assert.Equal(Utc(10, 16, 0), VideoQueueService.RebaseAfterEdit(Utc(10, 16, 0), Utc(10, 17, 0),
             [new TimeOnly(9, 0), new TimeOnly(19, 0)], Zone));

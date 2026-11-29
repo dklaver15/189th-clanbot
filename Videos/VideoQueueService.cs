@@ -27,9 +27,10 @@ public sealed class VideoQueueService : BackgroundService
     /// <summary>Waits before the second and third try for a head that is still queued.</summary>
     internal static readonly TimeSpan[] RetryDelays = [TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10)];
 
-    /// <summary>The most clips looked at in one slot (completions of clips already on YouTube, then one upload).</summary>
+    /// <summary>How soon the loop looks again while Discord isn't ready yet.</summary>
     internal static readonly TimeSpan ReadyPoll = TimeSpan.FromSeconds(10);
 
+    /// <summary>The most clips looked at in one slot (completions of clips already on YouTube, then one upload).</summary>
     internal const int MaxHeadsPerSlot = 10;
 
     private readonly IServiceProvider _services;
@@ -37,9 +38,6 @@ public sealed class VideoQueueService : BackgroundService
     private readonly VideoRepostHandler _handler;
     private readonly ILogger<VideoQueueService> _logger;
     private readonly BotConfig _config;
-
-    /// <summary>The schedule the previous pass saw; null before the first pass.</summary>
-    private string? _lastSeenTimes;
 
     public VideoQueueService(
         IServiceProvider services,
@@ -80,7 +78,7 @@ public sealed class VideoQueueService : BackgroundService
     /// The handled-slot marker after the schedule changed: the later of the old marker and the latest
     /// slot of the NEW schedule that has already passed. A schedule edit therefore never turns a slot
     /// that is only "passed" under the new times into a missed upload; a slot missed under the old
-    /// schedule is only caught up if it was still pending when the edit was noticed.
+    /// schedule is only caught up if it was still pending when the edit was saved.
     /// </summary>
     internal static DateTime? RebaseAfterEdit(DateTime? last, DateTime nowUtc,
         IReadOnlyList<TimeOnly> newTimes, TimeZoneInfo zone)
@@ -146,19 +144,8 @@ public sealed class VideoQueueService : BackgroundService
         var zone = _handler.ScheduleZone;
         var now = DateTime.UtcNow;
 
+        // A schedule edit already moved the marker when it was saved (RebaseAfterEdit).
         var last = await ReadLastSlotAsync();
-        var seen = UploadSchedule.Format(times);
-        if (_lastSeenTimes is not null && _lastSeenTimes != seen && last is not null)
-        {
-            // The schedule was edited: don't let a slot that only passed under the new times count as missed.
-            var rebased = RebaseAfterEdit(last, now, times, zone);
-            if (rebased != last)
-            {
-                last = rebased;
-                await WriteLastSlotAsync(last!.Value);
-            }
-        }
-        _lastSeenTimes = seen;
         if (last is null)
         {
             // Fresh install: count from the latest passed slot; nothing counts as missed.
@@ -231,7 +218,12 @@ public sealed class VideoQueueService : BackgroundService
     {
         try
         {
-            if (_client.GetChannel(_config.VideoQueueChannelId) is not IMessageChannel channel) return;
+            if (_client.GetChannel(_config.VideoQueueChannelId) is not IMessageChannel channel)
+            {
+                _logger.LogWarning("The video queue channel {ChannelId} wasn't found, so the failed upload of queued video {RowId} wasn't reported",
+                    _config.VideoQueueChannelId, row.Id);
+                return;
+            }
             // Fresh state: it may have started uploading (a Publish now) since the last try.
             if (await LoadRowAsync(row.Id) is not { Status: VideoSubmissionStatus.Queued } current) return;
             if (current.SlotUploadStartedUtc != null && !VideoQueueStore.AlreadyOnYouTube(current)) return;
