@@ -262,4 +262,73 @@ public class VideoQueueStoreTests
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
             () => VideoQueueStore.RemoveAsync(db, 1, VideoSubmissionStatus.Uploaded));
     }
+
+    [Fact]
+    public async Task Recording_the_youtube_id_keeps_the_clip_locked_in_the_queue()
+    {
+        using var test = await QueuedAsync(2);
+        await using var db = test.NewContext();
+        Assert.False(await VideoQueueStore.RecordYouTubeIdAsync(db, 1, "yt1")); // not locked
+        await VideoQueueStore.TryLockAsync(db, 1, Now);
+
+        Assert.True(await VideoQueueStore.RecordYouTubeIdAsync(db, 1, "yt1"));
+        Assert.False(await VideoQueueStore.RecordYouTubeIdAsync(db, 1, "yt-other"));
+
+        var row = await RowAsync(test, 1);
+        Assert.Equal(VideoSubmissionStatus.Queued, row.Status);
+        Assert.Equal("yt1", row.YouTubeVideoId);
+        Assert.NotNull(row.SlotUploadStartedUtc);
+        Assert.Null(await VideoQueueStore.RemoveAsync(db, 1, VideoSubmissionStatus.Pending));
+        Assert.False(await VideoQueueStore.MoveAsync(db, 1, QueueMove.Down));
+    }
+
+    [Fact]
+    public async Task A_clip_already_on_youtube_is_completed_rather_than_uploaded()
+    {
+        using var test = await QueuedAsync(2);
+        await using var db = test.NewContext();
+        Assert.False(VideoQueueStore.AlreadyOnYouTube(await RowAsync(test, 1)));
+        await VideoQueueStore.TryLockAsync(db, 1, Now);
+        await VideoQueueStore.RecordYouTubeIdAsync(db, 1, "yt1");
+
+        var row = await RowAsync(test, 1);
+        Assert.True(VideoQueueStore.AlreadyOnYouTube(row));
+        Assert.Equal(new[] { 1 }, (await VideoQueueStore.ListAlreadyOnYouTubeAsync(db)).Select(v => v.Id));
+
+        Assert.Equal("f1.mp4", await VideoQueueStore.CompleteAsync(db, 1, row.YouTubeVideoId!, Now));
+        Assert.False(VideoQueueStore.AlreadyOnYouTube(await RowAsync(test, 1)));
+        Assert.Empty(await VideoQueueStore.ListAlreadyOnYouTubeAsync(db));
+        Assert.Equal(new int?[] { 1 }, await PositionsAsync(test));
+    }
+
+    [Fact]
+    public async Task UnlockAll_leaves_a_clip_already_on_youtube_locked()
+    {
+        using var test = await QueuedAsync(2);
+        await using var db = test.NewContext();
+        await VideoQueueStore.TryLockAsync(db, 1, Now);
+        await VideoQueueStore.TryLockAsync(db, 2, Now);
+        await VideoQueueStore.RecordYouTubeIdAsync(db, 1, "yt1");
+
+        Assert.Equal(1, await VideoQueueStore.UnlockAllAsync(db));
+
+        Assert.NotNull((await RowAsync(test, 1)).SlotUploadStartedUtc);
+        Assert.Null((await RowAsync(test, 2)).SlotUploadStartedUtc);
+    }
+
+    [Fact]
+    public async Task The_slot_index_skips_clips_uploading_now()
+    {
+        using var test = await QueuedAsync(3);
+        await using var db = test.NewContext();
+        var queue = await VideoQueueStore.ListAsync(db, 1);
+        Assert.Equal(0, VideoQueueStore.SlotIndex(queue, 1));
+        Assert.Equal(2, VideoQueueStore.SlotIndex(queue, 3));
+        Assert.Equal(3, VideoQueueStore.SlotIndex(queue, 4));
+
+        await VideoQueueStore.TryLockAsync(db, 1, Now);
+        queue = await VideoQueueStore.ListAsync(db, 1);
+        Assert.Equal(0, VideoQueueStore.SlotIndex(queue, 2));
+        Assert.Equal(2, VideoQueueStore.SlotIndex(queue, 4));
+    }
 }

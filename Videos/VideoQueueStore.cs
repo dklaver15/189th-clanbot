@@ -177,11 +177,44 @@ internal static class VideoQueueStore
                 .SetProperty(v => v.LastError,            error));
     }
 
-    /// <summary>Restart recovery: unlocks every clip. They stay queued. Returns how many were locked.</summary>
+    /// <summary>
+    /// Restart recovery: unlocks every clip that isn't on YouTube already. They stay
+    /// queued. A clip already on YouTube (see <see cref="RecordYouTubeIdAsync"/>) stays
+    /// locked, so it can't be moved or pulled before it is completed. Returns how many were unlocked.
+    /// </summary>
     public static Task<int> UnlockAllAsync(BotDbContext db) =>
         db.VideoSubmissions
-            .Where(v => v.SlotUploadStartedUtc != null)
+            .Where(v => v.SlotUploadStartedUtc != null && v.YouTubeVideoId == null)
             .ExecuteUpdateAsync(s => s.SetProperty(v => v.SlotUploadStartedUtc, (DateTime?)null));
+
+    /// <summary>
+    /// A locked clip went up but <see cref="CompleteAsync"/> failed: keeps its YouTube id
+    /// on the row, which stays queued and locked, so a later publish completes it
+    /// instead of uploading it again. True when recorded.
+    /// </summary>
+    public static async Task<bool> RecordYouTubeIdAsync(BotDbContext db, int rowId, string youtubeId) =>
+        await db.VideoSubmissions
+            .Where(v => v.Id == rowId && v.Status == VideoSubmissionStatus.Queued
+                     && v.SlotUploadStartedUtc != null && v.YouTubeVideoId == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(v => v.YouTubeVideoId, youtubeId)) == 1;
+
+    /// <summary>A queued clip that is on YouTube already: it is completed, never uploaded again.</summary>
+    public static bool AlreadyOnYouTube(VideoSubmission v) =>
+        v is { Status: VideoSubmissionStatus.Queued, YouTubeVideoId: not null };
+
+    /// <summary>Queued clips on YouTube already, in every guild (see <see cref="AlreadyOnYouTube"/>).</summary>
+    public static Task<List<VideoSubmission>> ListAlreadyOnYouTubeAsync(BotDbContext db) =>
+        db.VideoSubmissions.AsNoTracking()
+            .Where(v => v.Status == VideoSubmissionStatus.Queued && v.YouTubeVideoId != null)
+            .ToListAsync();
+
+    /// <summary>
+    /// Which upcoming slot (0 = the next) the clip at <paramref name="position"/> takes:
+    /// one per unlocked clip ahead of it. A locked clip is uploading now and takes none.
+    /// <paramref name="position"/> may be one past the end, for a clip about to join.
+    /// </summary>
+    public static int SlotIndex(IReadOnlyList<VideoSubmission> queue, int position) =>
+        queue.Count(v => v.QueuePosition < position && v.SlotUploadStartedUtc == null);
 
     /// <summary>
     /// Runs a state write and its renumbering as one unit, so a failure between them

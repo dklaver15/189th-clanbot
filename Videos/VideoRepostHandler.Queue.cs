@@ -33,6 +33,9 @@ public sealed partial class VideoRepostHandler
 
     private static readonly TimeSpan PublishChoiceTimeout = TimeSpan.FromMinutes(10);
 
+    private const string ClaimStuckNote =
+        "I couldn't free the Upload button, so it comes back when the bot restarts.";
+
     private const string ExpiredChoiceMessage =
         "That choice isn't open any more. If the clip's Upload button is live, you can start again.";
 
@@ -106,14 +109,8 @@ public sealed partial class VideoRepostHandler
                 ?? throw new InvalidOperationException("Submission row vanished after claim.");
             rowId = row.Id;
 
-            int queued;
-            using (var scope = _services.CreateScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-                queued = (await VideoQueueStore.ListAsync(db, row.GuildId)).Count;
-            }
-            // The slot this clip would take: the one after everything already queued.
-            var slot = (await NextSlotsAsync(queued + 1))[queued];
+            // The slot this clip would take at the end of the queue.
+            var slot = await SlotForAsync(row.GuildId, position: null);
 
             var buttons = new ComponentBuilder()
                 .WithButton("Publish now", BuildPublishChoiceId(rowId, queue: false), ButtonStyle.Primary)
@@ -146,15 +143,12 @@ public sealed partial class VideoRepostHandler
             await Task.Delay(PublishChoiceTimeout);
             if (!_pendingPublishes.TryRemove(new KeyValuePair<int, PendingPublish>(rowId, pending))) return;
 
-            using (var scope = _services.CreateScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-                await VideoSubmissionStore.ReleaseFailedUploadAsync(
-                    db, pending.MessageId, pending.Index, "No choice made in time.", false);
-            }
+            var released = await TryReleaseClaimAsync(pending.MessageId, pending.Index, "No choice made in time.");
             if (pending.Reply is not null) await RefreshButtonsAsync(pending.Reply);
             await TryClearChoiceAsync(pending);
-            await TryFollowupAsync(pending.Modal, "No choice made in 10 minutes, so the Upload button is live again.");
+            await TryFollowupAsync(pending.Modal, released
+                ? "No choice made in 10 minutes, so the Upload button is live again."
+                : $"No choice made in 10 minutes. {ClaimStuckNote}");
         }
         catch (Exception ex)
         {
@@ -224,15 +218,11 @@ public sealed partial class VideoRepostHandler
         var queueDir = QueueDirectory();
         if (!HasRoomToQueue(queueDir))
         {
-            using (var scope = _services.CreateScope())
-            {
-                var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-                await VideoSubmissionStore.ReleaseFailedUploadAsync(
-                    db, messageId, index, "Not enough free disk space to queue the clip.", false);
-            }
+            const string LowDisk =
+                "The server is low on disk space, so clips can't be queued right now. Use Publish now instead.";
+            var released = await TryReleaseClaimAsync(messageId, index, "Not enough free disk space to queue the clip.");
             if (reply is not null) await RefreshButtonsAsync(reply);
-            await TryFollowupAsync(interaction,
-                "The server is low on disk space, so clips can't be queued right now. Use Publish now instead.");
+            await TryFollowupAsync(interaction, released ? LowDisk : $"{LowDisk}\n{ClaimStuckNote}");
             return;
         }
 
@@ -278,7 +268,7 @@ public sealed partial class VideoRepostHandler
         string followup;
         try
         {
-            var slot = (await NextSlotsAsync(position))[position - 1];
+            var slot = await SlotForAsync(submission.GuildId, position);
             followup = $"Queued #{position}, goes up {UploadSchedule.FormatSlot(slot, ScheduleZone)}.";
         }
         catch (Exception ex)
@@ -316,8 +306,9 @@ public sealed partial class VideoRepostHandler
     /// member's post is checked first: gone, and the clip leaves the queue. Then
     /// the clip is locked, its kept file uploaded, and on success marked uploaded,
     /// its file deleted, its card turned into the link and the member pinged. On
-    /// failure it's unlocked and stays in the queue. True only when the clip went
-    /// up. Never throws. Callers must not hold the queue lock.
+    /// failure it's unlocked and stays in the queue. A clip that reached YouTube
+    /// before but wasn't marked uploaded is only completed, never uploaded again.
+    /// True when the clip is now up. Never throws. Callers must not hold the queue lock.
     /// </summary>
     internal async Task<bool> PublishQueuedAsync(int rowId, CancellationToken ct)
     {
@@ -327,6 +318,12 @@ public sealed partial class VideoRepostHandler
             await _queueRecovered.Task.WaitAsync(ct);
 
             var row = await LoadByIdAsync(rowId);
+            if (row is not null && VideoQueueStore.AlreadyOnYouTube(row))
+            {
+                _logger.LogWarning("Queued video {RowId} is on YouTube already as {YouTubeId}; marking it uploaded",
+                    rowId, row.YouTubeVideoId);
+                return await FinishPublishedAsync(row, row.YouTubeVideoId!);
+            }
             if (row is not { Status: VideoSubmissionStatus.Queued, SlotUploadStartedUtc: null })
             {
                 _logger.LogInformation("Video {RowId} isn't waiting in the queue any more, so it wasn't published", rowId);
@@ -366,8 +363,8 @@ public sealed partial class VideoRepostHandler
         string youtubeId;
         try
         {
-            if (row.QueuedFilePath is not { } path || !File.Exists(path))
-                throw new FileNotFoundException("The queued clip's file is missing.", row.QueuedFilePath);
+            var path = ResolveQueuedFile(row)
+                ?? throw new FileNotFoundException("The queued clip's file is missing.", row.QueuedFilePath);
             youtubeId = await _youtube.UploadAsync(path, await BuildMetadataAsync(row), ct);
         }
         catch (Exception ex)
@@ -387,18 +384,45 @@ public sealed partial class VideoRepostHandler
         }
 
         _logger.LogInformation("Queued video {RowId} is on YouTube as {YouTubeId}", row.Id, youtubeId);
-        try
+        await FinishPublishedAsync(row, youtubeId);
+        // On YouTube, whether or not the row could be marked yet.
+        return true;
+    }
+
+    /// <summary>
+    /// A locked queued clip is on YouTube as <paramref name="youtubeId"/>: marks it
+    /// uploaded (retrying), deletes its file, turns its card into the link, pings
+    /// the member and refreshes the panel. If it can't be marked, the YouTube id is
+    /// kept on the row (still locked), so a later publish or a restart finishes it
+    /// without a second upload. True when it was marked uploaded. Never throws.
+    /// </summary>
+    private async Task<bool> FinishPublishedAsync(VideoSubmission row, string youtubeId)
+    {
+        var (completedOk, file) = await TryWithRetriesAsync(
+            () => InQueueLockAsync(db => VideoQueueStore.CompleteAsync(db, row.Id, youtubeId, DateTime.UtcNow)),
+            3, "Marking queued video {RowId} uploaded", row.Id);
+        if (completedOk && file is null)
+            _logger.LogWarning(
+                "Queued video {RowId} (YouTube {YouTubeId}) wasn't locked in the queue any more, so it wasn't marked uploaded",
+                row.Id, youtubeId);
+
+        if (!completedOk && row.YouTubeVideoId is null)
         {
-            if (await InQueueLockAsync(db => VideoQueueStore.CompleteAsync(db, row.Id, youtubeId, DateTime.UtcNow)) is null)
-                _logger.LogWarning("Queued video {RowId} went up as {YouTubeId} but was no longer locked in the queue", row.Id, youtubeId);
+            var (recordedOk, recorded) = await TryWithRetriesAsync(
+                () => InQueueLockAsync(db => VideoQueueStore.RecordYouTubeIdAsync(db, row.Id, youtubeId)),
+                3, "Saving the YouTube id of queued video {RowId}", row.Id);
+            if (recordedOk && recorded)
+                _logger.LogError(
+                    "Queued video {RowId} is on YouTube as {YouTubeId} but couldn't be marked uploaded; its id is saved " +
+                    "and it stays locked, so the next publish or a restart finishes it", row.Id, youtubeId);
+            else
+                _logger.LogError(
+                    "Queued video {RowId} is on YouTube as {YouTubeId} but couldn't be marked uploaded or have its id saved; " +
+                    "its file is deleted so it can't go up twice", row.Id, youtubeId);
         }
-        catch (Exception ex)
-        {
-            // On YouTube already: the clip stays locked and its file goes, so it can't go up twice.
-            _logger.LogError(ex,
-                "Marking queued video {RowId} uploaded failed after YouTube video {YouTubeId} was created", row.Id, youtubeId);
-        }
-        TryDeleteFile(row.QueuedFilePath);
+
+        // Whatever happened above, the clip is on YouTube: its file is never uploaded again.
+        DeleteQueuedFiles(row);
 
         try
         {
@@ -411,7 +435,25 @@ public sealed partial class VideoRepostHandler
         }
         await PingPosterAsync(row.Id);
         await TryRefreshQueuePanelAsync();
-        return true;
+        return completedOk && file is not null;
+    }
+
+    /// <summary>
+    /// The queued clip's file: where the row says, or, when the queue folder has
+    /// moved since, <c>{rowId}{ext}</c> in the current folder. Null when neither exists.
+    /// </summary>
+    private string? ResolveQueuedFile(VideoSubmission row)
+    {
+        if (row.QueuedFilePath is { } stored && File.Exists(stored)) return stored;
+        var moved = Path.Combine(QueueDirectory(), row.Id + Path.GetExtension(row.QueuedFilePath ?? ""));
+        return File.Exists(moved) ? moved : null;
+    }
+
+    /// <summary>Deletes a queued clip's file wherever it is (see <see cref="ResolveQueuedFile"/>).</summary>
+    private void DeleteQueuedFiles(VideoSubmission row)
+    {
+        TryDeleteFile(row.QueuedFilePath);
+        TryDeleteFile(ResolveQueuedFile(row));
     }
 
     // ─── Schedule ────────────────────────────────────────────────────
@@ -454,6 +496,22 @@ public sealed partial class VideoRepostHandler
         return TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
     }
 
+    /// <summary>
+    /// The slot a clip goes up at: the one at <paramref name="position"/> in the
+    /// guild's queue, or (null) a clip joining at the end. Clips uploading now take no slot.
+    /// </summary>
+    private async Task<DateTime> SlotForAsync(ulong guildId, int? position)
+    {
+        List<VideoSubmission> queue;
+        using (var scope = _services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            queue = await VideoQueueStore.ListAsync(db, guildId);
+        }
+        var slotIndex = VideoQueueStore.SlotIndex(queue, position ?? queue.Count + 1);
+        return (await NextSlotsAsync(slotIndex + 1))[slotIndex];
+    }
+
     /// <summary>The next <paramref name="count"/> slots from now, in UTC; queue entry n goes up at the n-th.</summary>
     internal async Task<IReadOnlyList<DateTime>> NextSlotsAsync(int count)
     {
@@ -483,8 +541,8 @@ public sealed partial class VideoRepostHandler
 
     /// <summary>
     /// After a restart: lifts the locks of slot uploads the restart cut off (those
-    /// clips stay queued and are tried again), then deletes queue files that no
-    /// queued clip points to. Never throws.
+    /// clips stay queued and are tried again), then finishes clips that reached
+    /// YouTube but weren't marked uploaded. Never throws.
     /// </summary>
     private async Task RecoverQueueAsync()
     {
@@ -505,38 +563,62 @@ public sealed partial class VideoRepostHandler
 
         try
         {
-            await DeleteOrphanQueueFilesAsync();
+            List<VideoSubmission> onYouTube;
+            using (var scope = _services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+                onYouTube = await VideoQueueStore.ListAlreadyOnYouTubeAsync(db);
+            }
+            foreach (var row in onYouTube)
+            {
+                _logger.LogWarning("Queued video {RowId} reached YouTube as {YouTubeId} before the restart; marking it uploaded",
+                    row.Id, row.YouTubeVideoId);
+                await FinishPublishedAsync(row, row.YouTubeVideoId!);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not finish queued videos already on YouTube after a restart");
+        }
+    }
+
+    /// <summary>
+    /// Deletes files in the queue folder named after a row id that isn't queued
+    /// (<c>{rowId}{ext}</c>). Matching by id, not path, keeps the files queued rows
+    /// still own after the folder moved; other files are left alone. Never throws.
+    /// </summary>
+    private async Task DeleteOrphanQueueFilesAsync()
+    {
+        try
+        {
+            var dir = QueueDirectory();
+            if (!Directory.Exists(dir)) return;
+
+            HashSet<int> queued;
+            using (var scope = _services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+                queued = (await db.VideoSubmissions.AsNoTracking()
+                    .Where(v => v.Status == VideoSubmissionStatus.Queued)
+                    .Select(v => v.Id)
+                    .ToListAsync()).ToHashSet();
+            }
+
+            var deleted = 0;
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                if (!int.TryParse(Path.GetFileNameWithoutExtension(file), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                    continue;
+                // A file written since this run started may be a clip joining the queue right now.
+                if (queued.Contains(id) || File.GetLastWriteTimeUtc(file) >= _startedUtc) continue;
+                if (TryDeleteFile(file)) deleted++;
+            }
+            if (deleted > 0) _logger.LogInformation("Deleted {Count} video queue file(s) no queued clip uses", deleted);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not clean up the video queue folder");
         }
-    }
-
-    private async Task DeleteOrphanQueueFilesAsync()
-    {
-        var dir = QueueDirectory();
-        if (!Directory.Exists(dir)) return;
-
-        HashSet<string> keep;
-        using (var scope = _services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-            var paths = await db.VideoSubmissions.AsNoTracking()
-                .Where(v => v.Status == VideoSubmissionStatus.Queued && v.QueuedFilePath != null)
-                .Select(v => v.QueuedFilePath!)
-                .ToListAsync();
-            keep = paths.Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        }
-
-        var deleted = 0;
-        foreach (var file in Directory.EnumerateFiles(dir))
-        {
-            // A file written since this run started may be a clip joining the queue right now.
-            if (keep.Contains(Path.GetFullPath(file)) || File.GetLastWriteTimeUtc(file) >= _startedUtc) continue;
-            if (TryDeleteFile(file)) deleted++;
-        }
-        if (deleted > 0) _logger.LogInformation("Deleted {Count} video queue file(s) no queued clip uses", deleted);
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────
@@ -559,6 +641,45 @@ public sealed partial class VideoRepostHandler
         {
             _queueLock.Release();
         }
+    }
+
+    /// <summary>
+    /// Runs a database step up to <paramref name="attempts"/> times, a second or two
+    /// apart (SQLite can be briefly busy). <paramref name="what"/> is a log template
+    /// with one placeholder, for <paramref name="subject"/>. Never throws.
+    /// </summary>
+    private async Task<(bool Ok, T Value)> TryWithRetriesAsync<T>(
+        Func<Task<T>> work, int attempts, string what, object subject)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return (true, await work());
+            }
+            catch (Exception ex) when (attempt < attempts)
+            {
+                _logger.LogWarning(ex, what + " failed (attempt {Attempt}); retrying", subject, attempt);
+                await Task.Delay(TimeSpan.FromSeconds(attempt));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, what + " failed after {Attempts} attempts", subject, attempt);
+                return (false, default!);
+            }
+        }
+    }
+
+    /// <summary>Releases a claimed clip back to Pending, retrying once. False (logged) when it couldn't.</summary>
+    private async Task<bool> TryReleaseClaimAsync(ulong messageId, int index, string reason)
+    {
+        var (ok, _) = await TryWithRetriesAsync(async () =>
+        {
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            return await VideoSubmissionStore.ReleaseFailedUploadAsync(db, messageId, index, reason, false);
+        }, 2, "Releasing the claim on upload message {MessageId}", messageId);
+        return ok;
     }
 
     private async Task<VideoSubmission?> LoadByIdAsync(int rowId)

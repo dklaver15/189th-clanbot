@@ -177,7 +177,13 @@ public sealed partial class VideoRepostHandler
         // Queued clips are never reset here (a restart must not empty the queue):
         // only their slot-upload locks are lifted, so they are tried again.
         await RecoverQueueAsync();
+        await ResetInterruptedUploadsAsync();
+        await DeleteOrphanQueueFilesAsync();
+    }
 
+    /// <summary>Puts uploads a restart cut off (Uploading) back to Pending and re-enables their buttons.</summary>
+    private async Task ResetInterruptedUploadsAsync()
+    {
         List<VideoSubmission> stuck;
         using (var scope = _services.CreateScope())
         {
