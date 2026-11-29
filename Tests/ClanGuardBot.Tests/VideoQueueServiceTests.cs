@@ -33,4 +33,32 @@ public class VideoQueueServiceTests
     [Fact]
     public void Latest_slot_is_null_without_times() =>
         Assert.Null(VideoQueueService.LatestSlot(Utc(10, 20, 0), [], Zone));
+
+    [Fact]
+    public void Adding_a_passed_time_is_not_a_missed_slot()
+    {
+        // At 14:00 UTC-5 (19:00 UTC) the team adds 13:00 ET (18:00 UTC); the marker was the 11:00 slot.
+        var now = Utc(10, 19, 0);
+        var last = Utc(10, 16, 0);
+        IReadOnlyList<TimeOnly> edited = [new TimeOnly(11, 0), new TimeOnly(13, 0), new TimeOnly(19, 0)];
+        var rebased = VideoQueueService.RebaseAfterEdit(last, now, edited, Zone);
+        Assert.Equal(Utc(10, 18, 0), rebased);
+        Assert.Null(UploadSchedule.MissedSlot(rebased, now, edited, Zone));
+    }
+
+    [Fact]
+    public void Rebase_never_moves_the_marker_back() =>
+        Assert.Equal(Utc(10, 16, 0), VideoQueueService.RebaseAfterEdit(Utc(10, 16, 0), Utc(10, 17, 0),
+            [new TimeOnly(9, 0), new TimeOnly(19, 0)], Zone));
+
+    [Fact]
+    public void Failure_notice_is_short_and_tidy()
+    {
+        var text = VideoQueueService.FailureNotice("Clip", new string('x', 5000) + ".");
+        Assert.True(text.Length < 2000);
+        Assert.Contains("…", text);
+        Assert.Equal("⚠️ Couldn't upload \"Clip\" at its slot: quota used. It stays first in the queue and tries again at the next slot.",
+            VideoQueueService.FailureNotice("Clip", "quota used."));
+        Assert.Contains("the upload didn't go through", VideoQueueService.FailureNotice(null, " "));
+    }
 }

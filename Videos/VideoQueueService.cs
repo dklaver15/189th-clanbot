@@ -28,6 +28,8 @@ public sealed class VideoQueueService : BackgroundService
     internal static readonly TimeSpan[] RetryDelays = [TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(10)];
 
     /// <summary>The most clips looked at in one slot (completions of clips already on YouTube, then one upload).</summary>
+    internal static readonly TimeSpan ReadyPoll = TimeSpan.FromSeconds(10);
+
     internal const int MaxHeadsPerSlot = 10;
 
     private readonly IServiceProvider _services;
@@ -35,6 +37,9 @@ public sealed class VideoQueueService : BackgroundService
     private readonly VideoRepostHandler _handler;
     private readonly ILogger<VideoQueueService> _logger;
     private readonly BotConfig _config;
+
+    /// <summary>The schedule the previous pass saw; null before the first pass.</summary>
+    private string? _lastSeenTimes;
 
     public VideoQueueService(
         IServiceProvider services,
@@ -71,6 +76,32 @@ public sealed class VideoQueueService : BackgroundService
         return latest;
     }
 
+    /// <summary>
+    /// The handled-slot marker after the schedule changed: the later of the old marker and the latest
+    /// slot of the NEW schedule that has already passed. A schedule edit therefore never turns a slot
+    /// that is only "passed" under the new times into a missed upload; a slot missed under the old
+    /// schedule is only caught up if it was still pending when the edit was noticed.
+    /// </summary>
+    internal static DateTime? RebaseAfterEdit(DateTime? last, DateTime nowUtc,
+        IReadOnlyList<TimeOnly> newTimes, TimeZoneInfo zone)
+    {
+        var latest = LatestSlot(nowUtc, newTimes, zone);
+        if (latest is null) return last;
+        return last is { } l && l > latest.Value ? l : latest;
+    }
+
+    private const int MaxReasonLength = 300;
+
+    /// <summary>The failed-upload notice text; always well under Discord's 2,000-character limit.</summary>
+    internal static string FailureNotice(string? title, string? error)
+    {
+        var name = string.IsNullOrWhiteSpace(title) ? "a queued clip" : title.Trim();
+        var reason = string.IsNullOrWhiteSpace(error) ? "the upload didn't go through" : error.Trim();
+        reason = reason.TrimEnd('.');
+        if (reason.Length > MaxReasonLength) reason = reason[..MaxReasonLength].TrimEnd() + "…";
+        return $"⚠️ Couldn't upload \"{name}\" at its slot: {reason}. It stays first in the queue and tries again at the next slot.";
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
@@ -90,7 +121,8 @@ public sealed class VideoQueueService : BackgroundService
                     _logger.LogError(ex, "Video queue service pass failed");
                 }
 
-                await Task.Delay(MaxSleep, stoppingToken);
+                // Not ready yet: look again soon, so a slot right after startup isn't late.
+                await Task.Delay(_config.VideoQueueChannelId == 0 ? MaxSleep : ReadyPoll, stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -115,6 +147,18 @@ public sealed class VideoQueueService : BackgroundService
         var now = DateTime.UtcNow;
 
         var last = await ReadLastSlotAsync();
+        var seen = UploadSchedule.Format(times);
+        if (_lastSeenTimes is not null && _lastSeenTimes != seen && last is not null)
+        {
+            // The schedule was edited: don't let a slot that only passed under the new times count as missed.
+            var rebased = RebaseAfterEdit(last, now, times, zone);
+            if (rebased != last)
+            {
+                last = rebased;
+                await WriteLastSlotAsync(last!.Value);
+            }
+        }
+        _lastSeenTimes = seen;
         if (last is null)
         {
             // Fresh install: count from the latest passed slot; nothing counts as missed.
@@ -188,11 +232,14 @@ public sealed class VideoQueueService : BackgroundService
         try
         {
             if (_client.GetChannel(_config.VideoQueueChannelId) is not IMessageChannel channel) return;
-            var title = string.IsNullOrWhiteSpace(row.Title) ? "a queued clip" : row.Title;
-            var reason = string.IsNullOrWhiteSpace(row.LastError) ? "the upload didn't go through" : row.LastError;
-            await channel.SendMessageAsync(
-                $"⚠️ Couldn't upload \"{title}\" at its slot: {reason}. It stays first in the queue and tries again at the next slot.",
-                allowedMentions: AllowedMentions.None);
+            // Fresh state: it may have started uploading (a Publish now) since the last try.
+            if (await LoadRowAsync(row.Id) is not { Status: VideoSubmissionStatus.Queued } current) return;
+            if (current.SlotUploadStartedUtc != null && !VideoQueueStore.AlreadyOnYouTube(current)) return;
+
+            var text = VideoQueueStore.AlreadyOnYouTube(current)
+                ? $"⚠️ \"{(string.IsNullOrWhiteSpace(current.Title) ? "A queued clip" : current.Title.Trim())}\" is on YouTube but couldn't be marked done. It will be finished on the next slot or restart."
+                : FailureNotice(current.Title, current.LastError);
+            await channel.SendMessageAsync(text, allowedMentions: AllowedMentions.None);
         }
         catch (Exception ex)
         {
