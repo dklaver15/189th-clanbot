@@ -215,4 +215,51 @@ public class VideoQueueStoreTests
         Assert.Equal(500, row.LastError!.Length);
         Assert.Equal(VideoSubmissionStatus.Queued, row.Status);
     }
+
+    [Fact]
+    public async Task Each_guild_has_its_own_queue()
+    {
+        using var test = await QueuedAsync(2);
+        await using var db = test.NewContext();
+        db.VideoSubmissions.Add(new VideoSubmission
+        {
+            GuildId = 2, ChannelId = 5, MessageId = 900, AttachmentIndex = 0,
+            FileName = "g2.mp4", Status = VideoSubmissionStatus.Uploading,
+        });
+        await db.SaveChangesAsync();
+        var other = await db.VideoSubmissions.AsNoTracking().SingleAsync(v => v.GuildId == 2);
+
+        Assert.Equal(1, await VideoQueueStore.TryQueueAsync(db, other.Id, "g2.mp4", Now));
+        await VideoQueueStore.RemoveAsync(db, 1, VideoSubmissionStatus.Pending);
+
+        Assert.Equal(new int?[] { 1 }, await PositionsAsync(test));
+        Assert.Equal(1, (await RowAsync(test, other.Id)).QueuePosition);
+        Assert.Single(await VideoQueueStore.ListAsync(db, 2));
+    }
+
+    [Fact]
+    public async Task Remove_as_pending_resets_attempts_and_the_claim()
+    {
+        using var test = await QueuedAsync(1);
+        await using (var db = test.NewContext())
+        {
+            await VideoQueueStore.TryLockAsync(db, 1, Now);
+            await VideoQueueStore.UnlockAfterFailureAsync(db, 1, "boom");
+            await VideoQueueStore.RemoveAsync(db, 1, VideoSubmissionStatus.Pending);
+        }
+
+        var row = await RowAsync(test, 1);
+        Assert.Equal(0, row.QueueUploadAttempts);
+        Assert.Null(row.UploadStartedUtc);
+        Assert.Null(row.SlotUploadStartedUtc);
+    }
+
+    [Fact]
+    public async Task Remove_refuses_a_status_it_cannot_set()
+    {
+        using var test = await QueuedAsync(1);
+        await using var db = test.NewContext();
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => VideoQueueStore.RemoveAsync(db, 1, VideoSubmissionStatus.Uploaded));
+    }
 }

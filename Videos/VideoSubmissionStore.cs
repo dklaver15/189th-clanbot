@@ -4,16 +4,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ClanGuardBot.Services;
 
+/// <summary>What <see cref="VideoSubmissionStore.MarkOriginalDeletedAsync"/> changed: replies to withdraw or redraw, and queued clip files to delete.</summary>
+internal sealed record OriginalDeletedResult(
+    IReadOnlyList<(ulong ChannelId, ulong MessageId)> Replies, IReadOnlyList<string> QueuedFiles);
+
 /// <summary>
 /// State changes on <see cref="VideoSubmission"/> rows. Each is one UPDATE guarded
 /// on the state it moves from, so concurrent callers (two clicks, a click and a
 /// deletion) can't both apply: SQLite runs writes one at a time, and the loser
 /// matches 0 rows.
 /// </summary>
-/// <summary>What <see cref="VideoSubmissionStore.MarkOriginalDeletedAsync"/> changed: replies to withdraw or redraw, and queued clip files to delete.</summary>
-internal sealed record OriginalDeletedResult(
-    IReadOnlyList<(ulong ChannelId, ulong MessageId)> Replies, IReadOnlyList<string> QueuedFiles);
-
 internal static class VideoSubmissionStore
 {
     private const int MaxErrorLength = 500;
@@ -74,17 +74,26 @@ internal static class VideoSubmissionStore
             .ToListAsync();
         if (replies.Count == 0) return new OriginalDeletedResult([], []);
 
+        var pending = db.VideoSubmissions.Where(v =>
+            v.OriginalMessageId == originalMessageId
+            && v.OriginalChannelId != null
+            && v.Status == VideoSubmissionStatus.Pending);
         var queuedIds = await affected
             .Where(v => v.Status == VideoSubmissionStatus.Queued)
             .Select(v => v.Id)
             .ToListAsync();
 
+        // Queued clips leave only through RemoveAsync (which renumbers and hands back
+        // the file); the bulk update below is for Pending rows alone.
         var files = new List<string>();
-        foreach (var id in queuedIds)
-            if (await VideoQueueStore.RemoveAsync(db, id, VideoSubmissionStatus.OriginalDeleted) is { } file)
-                files.Add(file);
+        await VideoQueueStore.InTransactionAsync(db, async () =>
+        {
+            foreach (var id in queuedIds)
+                if (await VideoQueueStore.RemoveAsync(db, id, VideoSubmissionStatus.OriginalDeleted) is { } file)
+                    files.Add(file);
 
-        await affected.ExecuteUpdateAsync(s => s.SetProperty(v => v.Status, VideoSubmissionStatus.OriginalDeleted));
+            await pending.ExecuteUpdateAsync(s => s.SetProperty(v => v.Status, VideoSubmissionStatus.OriginalDeleted));
+        });
         return new OriginalDeletedResult(replies.Select(r => (r.ChannelId, r.MessageId)).ToList(), files);
     }
 
@@ -122,7 +131,7 @@ internal static class VideoSubmissionStore
 
     /// <summary>
     /// True when the bot reply <paramref name="messageId"/> has videos and every one
-    /// of them lost its original (none uploaded, going up or still waiting).
+    /// of them lost its original (none uploaded, going up, queued or still waiting).
     /// </summary>
     public static async Task<bool> NothingLeftToUploadAsync(BotDbContext db, ulong messageId)
     {

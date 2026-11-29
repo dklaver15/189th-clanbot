@@ -78,7 +78,7 @@ internal static class VideoQueueStore
 
         queue.RemoveAt(index);
         queue.Insert(target, row);
-        await WritePositionsAsync(db, queue);
+        await InTransactionAsync(db, () => WritePositionsAsync(db, queue));
         return true;
     }
 
@@ -96,30 +96,36 @@ internal static class VideoQueueStore
         var row = await db.VideoSubmissions.AsNoTracking().FirstOrDefaultAsync(v => v.Id == rowId);
         if (row is null) return null;
 
+        if (newStatus is not (VideoSubmissionStatus.Pending or VideoSubmissionStatus.OriginalDeleted))
+            throw new ArgumentOutOfRangeException(nameof(newStatus), newStatus, "A clip leaves the queue as Pending or OriginalDeleted.");
+
         var guarded = db.VideoSubmissions.Where(v =>
             v.Id == rowId && v.Status == VideoSubmissionStatus.Queued && v.SlotUploadStartedUtc == null);
-        var rows = newStatus == VideoSubmissionStatus.Pending
-            ? await guarded.ExecuteUpdateAsync(s => s
-                .SetProperty(v => v.Status,              newStatus)
-                .SetProperty(v => v.LastError,           error)
-                .SetProperty(v => v.QueuePosition,       (int?)null)
-                .SetProperty(v => v.QueuedFilePath,      (string?)null)
-                .SetProperty(v => v.QueuedUtc,           (DateTime?)null)
-                .SetProperty(v => v.QueueUploadAttempts, 0)
-                .SetProperty(v => v.UploadStartedUtc,    (DateTime?)null)
-                .SetProperty(v => v.UploadedByUserId,    (ulong?)null)
-                .SetProperty(v => v.UploadedByName,      (string?)null))
-            : await guarded.ExecuteUpdateAsync(s => s
-                .SetProperty(v => v.Status,              newStatus)
-                .SetProperty(v => v.LastError,           error)
-                .SetProperty(v => v.QueuePosition,       (int?)null)
-                .SetProperty(v => v.QueuedFilePath,      (string?)null)
-                .SetProperty(v => v.QueuedUtc,           (DateTime?)null)
-                .SetProperty(v => v.QueueUploadAttempts, 0));
-        if (rows != 1) return null;
+        return await InTransactionAsync(db, async () =>
+        {
+            var rows = newStatus == VideoSubmissionStatus.Pending
+                ? await guarded.ExecuteUpdateAsync(s => s
+                    .SetProperty(v => v.Status,              newStatus)
+                    .SetProperty(v => v.LastError,           error)
+                    .SetProperty(v => v.QueuePosition,       (int?)null)
+                    .SetProperty(v => v.QueuedFilePath,      (string?)null)
+                    .SetProperty(v => v.QueuedUtc,           (DateTime?)null)
+                    .SetProperty(v => v.QueueUploadAttempts, 0)
+                    .SetProperty(v => v.UploadStartedUtc,    (DateTime?)null)
+                    .SetProperty(v => v.UploadedByUserId,    (ulong?)null)
+                    .SetProperty(v => v.UploadedByName,      (string?)null))
+                : await guarded.ExecuteUpdateAsync(s => s
+                    .SetProperty(v => v.Status,              newStatus)
+                    .SetProperty(v => v.LastError,           error)
+                    .SetProperty(v => v.QueuePosition,       (int?)null)
+                    .SetProperty(v => v.QueuedFilePath,      (string?)null)
+                    .SetProperty(v => v.QueuedUtc,           (DateTime?)null)
+                    .SetProperty(v => v.QueueUploadAttempts, 0));
+            if (rows != 1) return null;
 
-        await RenumberAsync(db, row.GuildId);
-        return row.QueuedFilePath;
+            await RenumberAsync(db, row.GuildId);
+            return row.QueuedFilePath;
+        });
     }
 
     /// <summary>Locks a queued, unlocked clip for its upload. Returns it, or null when it wasn't available.</summary>
@@ -139,21 +145,24 @@ internal static class VideoQueueStore
         var row = await db.VideoSubmissions.AsNoTracking().FirstOrDefaultAsync(v => v.Id == rowId);
         if (row is null) return null;
 
-        var rows = await db.VideoSubmissions
-            .Where(v => v.Id == rowId && v.Status == VideoSubmissionStatus.Queued && v.SlotUploadStartedUtc != null)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(v => v.Status,               VideoSubmissionStatus.Uploaded)
-                .SetProperty(v => v.YouTubeVideoId,       youtubeId)
-                .SetProperty(v => v.UploadedUtc,          (DateTime?)now)
-                .SetProperty(v => v.LastError,            (string?)null)
-                .SetProperty(v => v.QueuePosition,        (int?)null)
-                .SetProperty(v => v.QueuedFilePath,       (string?)null)
-                .SetProperty(v => v.QueuedUtc,            (DateTime?)null)
-                .SetProperty(v => v.SlotUploadStartedUtc, (DateTime?)null));
-        if (rows != 1) return null;
+        return await InTransactionAsync(db, async () =>
+        {
+            var rows = await db.VideoSubmissions
+                .Where(v => v.Id == rowId && v.Status == VideoSubmissionStatus.Queued && v.SlotUploadStartedUtc != null)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(v => v.Status,               VideoSubmissionStatus.Uploaded)
+                    .SetProperty(v => v.YouTubeVideoId,       youtubeId)
+                    .SetProperty(v => v.UploadedUtc,          (DateTime?)now)
+                    .SetProperty(v => v.LastError,            (string?)null)
+                    .SetProperty(v => v.QueuePosition,        (int?)null)
+                    .SetProperty(v => v.QueuedFilePath,       (string?)null)
+                    .SetProperty(v => v.QueuedUtc,            (DateTime?)null)
+                    .SetProperty(v => v.SlotUploadStartedUtc, (DateTime?)null));
+            if (rows != 1) return null;
 
-        await RenumberAsync(db, row.GuildId);
-        return row.QueuedFilePath;
+            await RenumberAsync(db, row.GuildId);
+            return row.QueuedFilePath;
+        });
     }
 
     /// <summary>The slot upload failed: unlocks the clip (it stays queued), counts the attempt and records the error.</summary>
@@ -173,6 +182,22 @@ internal static class VideoQueueStore
         db.VideoSubmissions
             .Where(v => v.SlotUploadStartedUtc != null)
             .ExecuteUpdateAsync(s => s.SetProperty(v => v.SlotUploadStartedUtc, (DateTime?)null));
+
+    /// <summary>
+    /// Runs a state write and its renumbering as one unit, so a failure between them
+    /// can't leave duplicate or missing positions. Joins the caller's transaction when there is one.
+    /// </summary>
+    internal static async Task<T> InTransactionAsync<T>(BotDbContext db, Func<Task<T>> work)
+    {
+        if (db.Database.CurrentTransaction is not null) return await work();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var result = await work();
+        await tx.CommitAsync();
+        return result;
+    }
+
+    internal static Task InTransactionAsync(BotDbContext db, Func<Task> work) =>
+        InTransactionAsync(db, async () => { await work(); return true; });
 
     /// <summary>Rewrites the queue's positions as 1..n in the current order.</summary>
     internal static async Task RenumberAsync(BotDbContext db, ulong guildId) =>

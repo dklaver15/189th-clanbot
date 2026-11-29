@@ -235,6 +235,27 @@ public class VideoSubmissionStoreTests
         Assert.Equal(1, row.QueuePosition);
     }
 
+    [Fact]
+    public async Task A_post_with_a_pending_and_a_locked_queued_clip_only_drops_the_pending_one()
+    {
+        using var test = new TestDb();
+        var locked = QueuedRow(20, 100, 1, locked: true);
+        locked.AttachmentIndex = 0;
+        var pending = Forwarded(10, 100, 0);
+        await SeedAsync(test, locked, pending);
+
+        OriginalDeletedResult result;
+        await using (var db = test.NewContext())
+            result = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, 100);
+
+        Assert.Equal(new[] { (UploadChannel, 10ul) }, result.Replies);
+        Assert.Empty(result.QueuedFiles);
+        Assert.Equal(VideoSubmissionStatus.OriginalDeleted, (await RowAsync(test, 10, 0)).Status);
+        var row = await RowAsync(test, 20, 0);
+        Assert.Equal(VideoSubmissionStatus.Queued, row.Status);
+        Assert.Equal(1, row.QueuePosition);
+    }
+
     // ─── ReleaseFailedUploadAsync ────────────────────────────────────
 
     [Fact]
