@@ -32,8 +32,8 @@ public class VideoMigrationTests
                 (GuildId, ChannelId, MessageId, AttachmentIndex, FileName, OriginalMessageId, PosterUserId,
                  PosterName, OriginalContent, PostedUtc, Status, KeptOriginal)
             VALUES
-                (1, 600, 10, 0, 'repost.mp4', 100, 42, 'Ace', '', '2026-10-01 12:00:00', 0, 0),
-                (1, 600, 20, 0, 'big.mp4',    200, 42, 'Ace', '', '2026-10-01 12:00:00', 0, 1);
+                (1, 600, 10, 0, 'repost.mp4', 100, 42, 'Syrup', '', '2026-10-01 12:00:00', 0, 0),
+                (1, 600, 20, 0, 'big.mp4',    200, 42, 'Syrup', '', '2026-10-01 12:00:00', 0, 1);
             """);
 
         await migrator.MigrateAsync();
@@ -58,7 +58,7 @@ public class VideoMigrationTests
                 (GuildId, ChannelId, MessageId, AttachmentIndex, FileName, OriginalMessageId, PosterUserId,
                  PosterName, OriginalContent, PostedUtc, Status, KeptOriginal)
             VALUES
-                (1, 600, 10, 0, 'done.mp4', 100, 42, 'Ace', '', '2026-11-01 12:00:00', 2, 1);
+                (1, 600, 10, 0, 'done.mp4', 100, 42, 'Syrup', '', '2026-11-01 12:00:00', 2, 1);
             """);
 
         await migrator.MigrateAsync();
