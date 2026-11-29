@@ -62,6 +62,18 @@ public class YouTubeDescriptionTests
     }
 
     [Fact]
+    public void The_blurb_always_uses_LF_line_endings() =>
+        Assert.DoesNotContain('\r', VideoRepostHandler.BuildFooter(Row(), "189th", "One\r\n\r\nTwo {invite}", "https://discord.gg/x"));
+
+    [Fact]
+    public void A_footer_over_the_cap_is_cut_from_its_end_and_the_hashtags_survive()
+    {
+        var d = YouTubeUploadService.ComposeDescription("", new string('é', 4000), ["Shorts"]);
+        Assert.InRange(Encoding.UTF8.GetByteCount(d), 1, 5000);
+        Assert.EndsWith("\n\n#Shorts", d);
+    }
+
+    [Fact]
     public void A_blank_blurb_leaves_the_credit_line_only() =>
         Assert.Equal("Clip by Syrup, shared in the 189th Discord on November 3, 2026.",
             VideoRepostHandler.BuildFooter(Row(), "189th", "  ", "https://discord.gg/x"));

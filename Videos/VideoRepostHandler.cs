@@ -666,7 +666,7 @@ public sealed partial class VideoRepostHandler
     internal static string BuildFooter(VideoSubmission s, string guildName, string aboutTemplate, string inviteUrl)
     {
         var credit = $"Clip by {s.PosterName}, shared in the {guildName} Discord on {s.PostedUtc:MMMM d, yyyy}.";
-        var about = aboutTemplate.Replace("{invite}", inviteUrl).Trim();
+        var about = aboutTemplate.Replace("{invite}", inviteUrl).ReplaceLineEndings("\n").Trim();
         return about.Length == 0 ? credit : $"{credit}\n\n{about}";
     }
 

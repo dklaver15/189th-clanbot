@@ -44,10 +44,6 @@ public sealed record UploadSettings(
 {
     /// <summary>Cleaned hashtags from the form, without <c>#</c> (see <c>Services.Hashtags</c>).</summary>
     public IReadOnlyList<string> Hashtags { get; init; } = [];
-
-    /// <summary>The hashtags as uploaded: a Short's always end with <c>#Shorts</c>.</summary>
-    public IReadOnlyList<string> YouTubeHashtags =>
-        Kind == VideoSubmissionKind.Short ? Services.Hashtags.WithShorts(Hashtags) : Hashtags;
 }
 
 /// <summary>
