@@ -16,7 +16,8 @@ public sealed partial class VideoRepostHandler
     /// original post. A post straight in the upload channel can credit someone who
     /// can't see that channel, so they get a DM instead. Depends only on the row
     /// and the database, and the claim makes it once-only, so it is safe to call
-    /// again. Never throws.
+    /// again. Off (nothing sent, nothing claimed) unless the Media Team turned it on
+    /// with <c>/youtube live-ping</c> (<see cref="LivePingSetting"/>). Never throws.
     /// </summary>
     internal async Task PingPosterAsync(int rowId)
     {
@@ -26,6 +27,7 @@ public sealed partial class VideoRepostHandler
             using (var scope = _services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+                if (!await LivePingSetting.IsOnAsync(db)) return;
                 if (!await VideoSubmissionStore.TryMarkPingedAsync(db, rowId, DateTime.UtcNow)) return;
                 v = await db.VideoSubmissions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == rowId);
             }

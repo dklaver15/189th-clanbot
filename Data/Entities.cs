@@ -712,6 +712,9 @@ public class BotState
 
     /// <summary>The last upload slot the queue handled, in UTC.</summary>
     public DateTime? LastQueueSlotUtc { get; set; }
+
+    /// <summary>Whether the credited member is told when their clip is live on YouTube; off until the Media Team turns it on.</summary>
+    public bool YouTubeLivePingEnabled { get; set; }
 }
 
 /// <summary>

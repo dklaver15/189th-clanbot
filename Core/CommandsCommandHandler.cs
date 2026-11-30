@@ -773,7 +773,10 @@ public class CommandsCommandHandler
             new("ticket-panel", "Post (or re-post) the ticket panel to the tickets channel",
                 "HQ", ticketHq),   // SyncWithHandlers: TicketPanelCommandHandler.InvokerHasPermission
 
-            new("youtube schedule", "Change the daily times queued clips go up on YouTube",
+            new("youtube schedule", "Show or change the daily times queued clips go up on YouTube",
+                "Media Team", mediaTeam),   // SyncWithHandlers: VideoRepostHandler.CanUpload
+
+            new("youtube live-ping", "Turn the \"your clip is live\" message to members on or off",
                 "Media Team", mediaTeam),   // SyncWithHandlers: VideoRepostHandler.CanUpload
 
             new("purge-user", "Delete a member's recent messages server-wide (dry-run unless confirm:true)",

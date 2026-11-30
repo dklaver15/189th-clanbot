@@ -146,6 +146,24 @@ public class VideoQueuePanelTests
     }
 
     [Fact]
+    public void The_media_panel_says_the_live_ping_is_off_by_default()
+    {
+        var (content, _) = VideoQueuePanel.BuildMediaPanel([new TimeOnly(11, 0)], inviteFound: true, problem: null);
+
+        Assert.Contains("**Live ping:** off", content);
+        Assert.Contains("/youtube live-ping", content);
+    }
+
+    [Fact]
+    public void The_media_panel_says_when_the_live_ping_is_on()
+    {
+        var (content, _) = VideoQueuePanel.BuildMediaPanel(
+            [new TimeOnly(11, 0)], inviteFound: true, problem: null, livePing: true);
+
+        Assert.Contains("**Live ping:** on", content);
+    }
+
+    [Fact]
     public void The_media_panel_shows_a_found_invite_and_a_problem()
     {
         var (content, _) = VideoQueuePanel.BuildMediaPanel(

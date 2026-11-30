@@ -122,7 +122,7 @@ internal static class VideoQueuePanel
     /// </summary>
     public static (string Content, MessageComponent Components) BuildMediaPanel(
         IReadOnlyList<TimeOnly> times, bool inviteFound, string? problem,
-        string inviteLabel = "YouTube", string fallbackInviteUrl = "https://discord.gg/189th")
+        string inviteLabel = "YouTube", string fallbackInviteUrl = "https://discord.gg/189th", bool livePing = false)
     {
         var schedule = string.Join(", ", times.Select(t => t.ToString("h:mm tt", CultureInfo.InvariantCulture)));
         var status = inviteFound
@@ -143,6 +143,8 @@ internal static class VideoQueuePanel
             "**Pull** it (its Upload button comes back). 🔒 = uploading now.",
             $"**YouTube invite:** descriptions link to the invite labelled \"{inviteLabel}\". Make it with " +
             $"`/invite create label:{inviteLabel}` with no expiry, and never revoke it.",
+            $"**Live ping:** {(livePing ? "on" : "off")}. When on, the member credited for a clip is told when it's live " +
+            "on YouTube. Turn it on or off with `/youtube live-ping`.",
             "",
             "**Status:** " + status);
         if (!string.IsNullOrWhiteSpace(problem)) content += "\n" + problem.Trim();

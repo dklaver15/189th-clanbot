@@ -239,6 +239,9 @@ namespace ClanGuardBot.Migrations
                     b.Property<ulong?>("VideoQueuePanelMessageId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("YouTubeLivePingEnabled")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("YouTubeScheduleTimes")
                         .HasColumnType("TEXT");
 

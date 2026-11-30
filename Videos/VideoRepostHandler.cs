@@ -36,7 +36,8 @@ namespace ClanGuardBot.Handlers;
 /// VideoRepostHandler.Upload.cs. The description carries the clan blurb and a
 /// tracked YouTube invite. The form ends in "Publish now" or "Add to queue".
 /// Each clip is uploaded once; afterwards its button is the link, and the
-/// credited member is pinged that the clip is live (VideoRepostHandler.Ping.cs).
+/// credited member can be pinged that the clip is live (VideoRepostHandler.Ping.cs;
+/// off until the Media Team turns it on with /youtube live-ping).
 ///
 /// ── Upload queue ──
 /// "Add to queue" renders the clip now and keeps the file in the queue folder

@@ -26,6 +26,8 @@ public sealed partial class VideoRepostHandler
 {
     internal const string YouTubeCommandName = "youtube";
     private const string ScheduleSubcommand = "schedule";
+    private const string LivePingSubcommand = "live-ping";
+    private const string LivePingOption = "on";
 
     private const string StaleControlMessage = "That clip isn't in the queue any more (or it's uploading right now).";
 
@@ -42,8 +44,14 @@ public sealed partial class VideoRepostHandler
             .WithDescription("YouTube uploads (Media Team)")
             .AddOption(new SlashCommandOptionBuilder()
                 .WithName(ScheduleSubcommand)
-                .WithDescription("Change the daily times queued clips go up on YouTube")
+                .WithDescription("Show or change the daily times queued clips go up on YouTube")
                 .WithType(ApplicationCommandOptionType.SubCommand))
+            .AddOption(new SlashCommandOptionBuilder()
+                .WithName(LivePingSubcommand)
+                .WithDescription("Turn the \"your clip is live\" message to members on or off")
+                .WithType(ApplicationCommandOptionType.SubCommand)
+                .AddOption(LivePingOption, ApplicationCommandOptionType.Boolean,
+                    "True to tell members when their clip is live, false to stop", isRequired: true))
             .Build();
 
     // ─── Panels ──────────────────────────────────────────────────────
@@ -73,16 +81,17 @@ public sealed partial class VideoRepostHandler
             async () =>
             {
                 var times = await ScheduleTimesAsync();
-                bool inviteFound;
+                bool inviteFound, livePing;
                 VideoSubmission? head;
                 using (var scope = _services.CreateScope())
                 {
                     var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
                     inviteFound = await YouTubeInvite.FindUrlAsync(db, guild.Id, _config.YouTubeInviteLabel) is not null;
                     head = await VideoQueueStore.HeadAsync(db, guild.Id);
+                    livePing = await LivePingSetting.IsOnAsync(db);
                 }
                 return VideoQueuePanel.BuildMediaPanel(times, inviteFound, MediaPanelProblem(head),
-                    _config.YouTubeInviteLabel, _config.YouTubeFallbackInviteUrl);
+                    _config.YouTubeInviteLabel, _config.YouTubeFallbackInviteUrl, livePing);
             },
             // Its button never changes, so an unchanged text needs no edit.
             skipWhenSameContent: true);
@@ -218,16 +227,39 @@ public sealed partial class VideoRepostHandler
 
     private async Task HandleYouTubeCommandAsync(SocketSlashCommand command)
     {
-        if (command.Data.Options.FirstOrDefault()?.Name != ScheduleSubcommand)
+        var sub = command.Data.Options.FirstOrDefault();
+        if (sub?.Name is not (ScheduleSubcommand or LivePingSubcommand))
         {
-            _logger.LogWarning("Unknown /youtube subcommand {Subcommand}", command.Data.Options.FirstOrDefault()?.Name);
+            _logger.LogWarning("Unknown /youtube subcommand {Subcommand}", sub?.Name);
             await command.RespondAsync("That command isn't available any more.", ephemeral: true);
             return;
         }
         if (await RefuseNonMediaTeamAsync(command)) return;
+
+        if (sub.Name == LivePingSubcommand)
+        {
+            await SetLivePingAsync(command, sub.Options.FirstOrDefault(o => o.Name == LivePingOption)?.Value is true);
+            return;
+        }
+
         var (content, components) = VideoQueuePanel.BuildScheduleReply(
             await ScheduleTimesAsync(), await NextSlotsAsync(3), ScheduleZone);
         await command.RespondAsync(content, components: components, ephemeral: true, allowedMentions: AllowedMentions.None);
+    }
+
+    /// <summary><c>/youtube live-ping</c>: saves the switch, confirms privately and updates the Media panel.</summary>
+    private async Task SetLivePingAsync(SocketSlashCommand command, bool on)
+    {
+        await command.DeferAsync(ephemeral: true);
+        using (var scope = _services.CreateScope())
+            await LivePingSetting.SetAsync(scope.ServiceProvider.GetRequiredService<BotDbContext>(), on);
+        _logger.LogInformation("{User} turned the YouTube live ping {State}", command.User.Username, on ? "on" : "off");
+
+        await command.FollowupAsync(on
+                ? "Live ping is **on**: members are told when their clip is live on YouTube."
+                : "Live ping is **off**: members aren't told when their clip goes live.",
+            ephemeral: true, allowedMentions: AllowedMentions.None);
+        await TryRefreshPanelsAsync();
     }
 
     /// <summary>A pick from the Queue panel: the clip's line and, unless it's uploading now, its controls.</summary>
