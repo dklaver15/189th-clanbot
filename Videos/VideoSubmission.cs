@@ -14,6 +14,8 @@ public enum VideoSubmissionStatus
     /// forward are deleted; otherwise this video's button is disabled.
     /// </summary>
     OriginalDeleted = 3,
+    /// <summary>Rendered and kept on disk, waiting for its slot in the upload queue.</summary>
+    Queued = 4,
 }
 
 /// <summary>What a clip went (or goes) to YouTube as.</summary>
@@ -44,10 +46,6 @@ public sealed record UploadSettings(
 {
     /// <summary>Cleaned hashtags from the form, without <c>#</c> (see <c>Services.Hashtags</c>).</summary>
     public IReadOnlyList<string> Hashtags { get; init; } = [];
-
-    /// <summary>The hashtags as uploaded: a Short's always end with <c>#Shorts</c>.</summary>
-    public IReadOnlyList<string> YouTubeHashtags =>
-        Kind == VideoSubmissionKind.Short ? Services.Hashtags.WithShorts(Hashtags) : Hashtags;
 }
 
 /// <summary>
@@ -61,7 +59,13 @@ public sealed record UploadSettings(
 /// (the original text and the poster), what the uploader chose in the form, and
 /// the upload state, which is what stops two uploaders from sending the same clip
 /// twice. The video bytes themselves are NOT stored: they're re-downloaded from
-/// the member's post at upload time.
+/// the member's post at upload time. A queued clip is the exception: its
+/// rendered file is kept on disk until its slot (see <see cref="QueuedFilePath"/>).
+///
+/// ── Direct posts ──
+/// A clip posted straight into the upload channel has no forward: the card is
+/// the bot's reply to the post itself, and the credited member is the one the
+/// post mentions rather than its author.
 /// </summary>
 public class VideoSubmission
 {
@@ -154,4 +158,22 @@ public class VideoSubmission
 
     /// <summary>Why the most recent upload attempt failed. Cleared on success.</summary>
     public string? LastError { get; set; }
+
+    /// <summary>Place in the upload queue while <see cref="VideoSubmissionStatus.Queued"/> (1 = next); null otherwise.</summary>
+    public int? QueuePosition { get; set; }
+
+    /// <summary>The rendered file kept on disk for the queued upload; null when not queued.</summary>
+    public string? QueuedFilePath { get; set; }
+
+    /// <summary>When the clip joined the queue.</summary>
+    public DateTime? QueuedUtc { get; set; }
+
+    /// <summary>Set while a slot upload of this clip is running; non-null = locked, uploading now.</summary>
+    public DateTime? SlotUploadStartedUtc { get; set; }
+
+    /// <summary>How many slot uploads of this clip have been tried and failed. Default 0.</summary>
+    public int QueueUploadAttempts { get; set; }
+
+    /// <summary>When the poster was pinged that their clip went up; null = not yet.</summary>
+    public DateTime? PosterPingedUtc { get; set; }
 }

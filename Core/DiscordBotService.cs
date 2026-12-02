@@ -924,6 +924,12 @@ public class DiscordBotService : IHostedService
                 // CommandsCommandHandler.BuildCatalog in sync.
                 TicketPanelCommandHandler.BuildCommand(),
 
+                // /youtube schedule — Media Team (Administrator or VideoUploadRoleId).
+                // Opens the upload schedule form; handled by VideoRepostHandler,
+                // which also offers it from the Media panel in the queue channel.
+                // NOTE: keep CommandsCommandHandler.BuildCatalog in sync.
+                VideoRepostHandler.BuildYouTubeCommand(),
+
                 // /health — Officer+ diagnostic for uptime / DB / scheduled jobs / queues.
                 // All data is read locally so the command works even when Drive / Sheets /
                 // Calendar are degraded. NOTE: keep CommandsCommandHandler.BuildCatalog in

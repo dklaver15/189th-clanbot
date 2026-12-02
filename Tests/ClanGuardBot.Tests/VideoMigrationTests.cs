@@ -43,4 +43,30 @@ public class VideoMigrationTests
         Assert.Equal(600ul, rows[1].OriginalChannelId);  // in place: the member's post is in the clip channel
         Assert.All(rows, r => Assert.Equal(VideoSubmissionStatus.Pending, r.Status));
     }
+
+    [Fact]
+    public async Task Uploaded_clips_come_through_the_queue_migration_with_no_queue_state()
+    {
+        using var connection = new SqliteConnection("DataSource=:memory:");
+        connection.Open();
+        await using var db = new BotDbContext(new DbContextOptionsBuilder<BotDbContext>().UseSqlite(connection).Options);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261102225346_AddVideoSubmissionHashtags");
+
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO VideoSubmissions
+                (GuildId, ChannelId, MessageId, AttachmentIndex, FileName, OriginalMessageId, PosterUserId,
+                 PosterName, OriginalContent, PostedUtc, Status, KeptOriginal)
+            VALUES
+                (1, 600, 10, 0, 'done.mp4', 100, 42, 'Syrup', '', '2026-11-01 12:00:00', 2, 1);
+            """);
+
+        await migrator.MigrateAsync();
+
+        var row = await db.VideoSubmissions.AsNoTracking().SingleAsync();
+        Assert.Equal(VideoSubmissionStatus.Uploaded, row.Status);
+        Assert.Null(row.QueuePosition);
+        Assert.Null(row.PosterPingedUtc);
+        Assert.Equal(0, row.QueueUploadAttempts);
+    }
 }

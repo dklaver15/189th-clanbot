@@ -533,6 +533,9 @@ try
     // ShortRenderer: 9:16 YouTube Shorts from clips (BotConfig.VideoShorts*).
     builder.Services.AddSingleton<ShortRenderer>();
     builder.Services.AddSingleton<VideoRepostHandler>();
+    // VideoQueueService: uploads the head of the clip queue at each scheduled slot
+    // (BotConfig.VideoQueueChannelId; 0 = off).
+    builder.Services.AddHostedService<VideoQueueService>();
 
     // /qotd — Question of the Day. Self-contained handler: gated SGT+, opens a
     // DM to collect the question, previews + confirms, then posts an embed (with

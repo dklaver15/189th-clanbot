@@ -574,6 +574,14 @@ public class CommandsCommandHandler
             return user.Roles.Any(r => r.Id == cfg.OfficerAppHqRoleId);
         };
 
+        // SyncWithHandlers: VideoRepostHandler.CanUpload
+        Func<SocketGuildUser, BotConfig, bool> mediaTeam = (user, cfg) =>
+        {
+            if (user.GuildPermissions.Administrator) return true;
+            if (cfg.VideoUploadRoleId == 0) return false;
+            return user.Roles.Any(r => r.Id == cfg.VideoUploadRoleId);
+        };
+
         // SyncWithHandlers: EventCommandHandler.HasEventPermission (ManageRoles also passes)
         Func<SocketGuildUser, BotConfig, bool> eventCreate = (user, cfg) =>
             user.GuildPermissions.ManageRoles || MinRank(cfg.EventCommandMinRank)(user, cfg);
@@ -764,6 +772,12 @@ public class CommandsCommandHandler
 
             new("ticket-panel", "Post (or re-post) the ticket panel to the tickets channel",
                 "HQ", ticketHq),   // SyncWithHandlers: TicketPanelCommandHandler.InvokerHasPermission
+
+            new("youtube schedule", "Show or change the daily times queued clips go up on YouTube",
+                "Media Team", mediaTeam),   // SyncWithHandlers: VideoRepostHandler.CanUpload
+
+            new("youtube live-ping", "Turn the \"your clip is live\" message to members on or off",
+                "Media Team", mediaTeam),   // SyncWithHandlers: VideoRepostHandler.CanUpload
 
             new("purge-user", "Delete a member's recent messages server-wide (dry-run unless confirm:true)",
                 "Admin", (user, _) => user.GuildPermissions.Administrator),   // SyncWithHandlers: PurgeUserCommandHandler

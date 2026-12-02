@@ -4,6 +4,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ClanGuardBot.Services;
 
+/// <summary>What <see cref="VideoSubmissionStore.MarkOriginalDeletedAsync"/> changed: replies to withdraw or redraw, and queued clip files to delete.</summary>
+internal sealed record OriginalDeletedResult(
+    IReadOnlyList<(ulong ChannelId, ulong MessageId)> Replies, IReadOnlyList<(int RowId, string Path)> QueuedFiles);
+
 /// <summary>
 /// State changes on <see cref="VideoSubmission"/> rows. Each is one UPDATE guarded
 /// on the state it moves from, so concurrent callers (two clicks, a click and a
@@ -48,26 +52,49 @@ internal static class VideoSubmissionStore
 
     /// <summary>
     /// The member's post <paramref name="originalMessageId"/> is gone: marks its
-    /// videos that are still Pending as OriginalDeleted. Uploading and Uploaded
-    /// videos, and old reposts (no OriginalChannelId), are left alone. Returns the
-    /// bot replies (channel, message) to withdraw or redraw.
+    /// videos that are still Pending, or Queued and not mid-upload, as OriginalDeleted.
+    /// Queued ones leave the queue (the rest is renumbered) and their files come back
+    /// (with their row ids) in <see cref="OriginalDeletedResult.QueuedFiles"/> for the caller to delete.
+    /// Uploading, Uploaded and locked Queued videos, and old reposts (no
+    /// OriginalChannelId), are left alone. Replies are the bot messages (channel,
+    /// message) to withdraw or redraw.
     /// </summary>
-    public static async Task<IReadOnlyList<(ulong ChannelId, ulong MessageId)>> MarkOriginalDeletedAsync(
+    public static async Task<OriginalDeletedResult> MarkOriginalDeletedAsync(
         BotDbContext db, ulong originalMessageId)
     {
+        var affected = db.VideoSubmissions.Where(v =>
+            v.OriginalMessageId == originalMessageId
+            && v.OriginalChannelId != null
+            && (v.Status == VideoSubmissionStatus.Pending
+                || (v.Status == VideoSubmissionStatus.Queued && v.SlotUploadStartedUtc == null)));
+
+        var replies = await affected
+            .Select(v => new { v.ChannelId, v.MessageId })
+            .Distinct()
+            .ToListAsync();
+        if (replies.Count == 0) return new OriginalDeletedResult([], []);
+
         var pending = db.VideoSubmissions.Where(v =>
             v.OriginalMessageId == originalMessageId
             && v.OriginalChannelId != null
             && v.Status == VideoSubmissionStatus.Pending);
-
-        var replies = await pending
-            .Select(v => new { v.ChannelId, v.MessageId })
-            .Distinct()
+        var queuedIds = await affected
+            .Where(v => v.Status == VideoSubmissionStatus.Queued)
+            .Select(v => v.Id)
             .ToListAsync();
-        if (replies.Count == 0) return [];
 
-        await pending.ExecuteUpdateAsync(s => s.SetProperty(v => v.Status, VideoSubmissionStatus.OriginalDeleted));
-        return replies.Select(r => (r.ChannelId, r.MessageId)).ToList();
+        // Queued clips leave only through RemoveAsync (which renumbers and hands back
+        // the file); the bulk update below is for Pending rows alone.
+        var files = new List<(int RowId, string Path)>();
+        await VideoQueueStore.InTransactionAsync(db, async () =>
+        {
+            foreach (var id in queuedIds)
+                if (await VideoQueueStore.RemoveAsync(db, id, VideoSubmissionStatus.OriginalDeleted) is { } file)
+                    files.Add((id, file));
+
+            await pending.ExecuteUpdateAsync(s => s.SetProperty(v => v.Status, VideoSubmissionStatus.OriginalDeleted));
+        });
+        return new OriginalDeletedResult(replies.Select(r => (r.ChannelId, r.MessageId)).ToList(), files);
     }
 
     /// <summary>
@@ -89,13 +116,22 @@ internal static class VideoSubmissionStore
                 .SetProperty(v => v.LastError, error));
     }
 
+    /// <summary>
+    /// Claims the "your clip is live" ping for an uploaded video. True only for the
+    /// call that set it, so the member is told once however many times this runs.
+    /// </summary>
+    public static async Task<bool> TryMarkPingedAsync(BotDbContext db, int rowId, DateTime now) =>
+        await db.VideoSubmissions
+            .Where(v => v.Id == rowId && v.PosterPingedUtc == null && v.Status == VideoSubmissionStatus.Uploaded)
+            .ExecuteUpdateAsync(s => s.SetProperty(v => v.PosterPingedUtc, (DateTime?)now)) == 1;
+
     /// <summary>How many videos the post behind <paramref name="messageId"/> carries. Drives the "(part N)" title suffix.</summary>
     public static Task<int> CountVideosAsync(BotDbContext db, ulong messageId) =>
         db.VideoSubmissions.CountAsync(v => v.MessageId == messageId);
 
     /// <summary>
     /// True when the bot reply <paramref name="messageId"/> has videos and every one
-    /// of them lost its original (none uploaded, going up or still waiting).
+    /// of them lost its original (none uploaded, going up, queued or still waiting).
     /// </summary>
     public static async Task<bool> NothingLeftToUploadAsync(BotDbContext db, ulong messageId)
     {

@@ -2947,8 +2947,56 @@ public class BotConfig
     /// </summary>
     public string YouTubePrivacyStatus { get; set; } = "public";
 
+    /// <summary>
+    /// Channel for the upload queue's panels. 0 = the queue is off: the Upload form
+    /// publishes straight away and offers no "Add to queue".
+    /// </summary>
+    public ulong VideoQueueChannelId { get; set; } = 0;
+
+    /// <summary>
+    /// Where queued clips are kept, rendered, until their slot. Empty = the data
+    /// folder's video-queue (the persistent volume in Docker).
+    /// </summary>
+    public string VideoQueueDirectory { get; set; } = "";
+
+    /// <summary>Free space (GB) the queue folder's drive must have before a clip may be queued. Default 5.</summary>
+    public int VideoQueueMinFreeDiskGb { get; set; } = 5;
+
+    /// <summary>IANA zone the upload schedule times are read in. Default "America/New_York".</summary>
+    public string YouTubeScheduleTimeZone { get; set; } = "America/New_York";
+
+    /// <summary>Daily upload times (24-hour HH:mm) used until the Media Team sets their own.</summary>
+    public List<string> YouTubeScheduleDefaultTimes { get; set; } = ["11:00", "19:00"];
+
     /// <summary>YouTube category id for uploads. Default "20" (Gaming).</summary>
     public string YouTubeCategoryId { get; set; } = "20";
+
+    /// <summary>
+    /// Label of the tracked invite (see /invite) put in YouTube descriptions.
+    /// Default "YouTube". The newest active invite with this label is used.
+    /// </summary>
+    public string YouTubeInviteLabel { get; set; } = "YouTube";
+
+    /// <summary>
+    /// Invite used in YouTube descriptions when no active invite carries
+    /// <see cref="YouTubeInviteLabel"/>. Default "https://discord.gg/189th".
+    /// </summary>
+    public string YouTubeFallbackInviteUrl { get; set; } = "https://discord.gg/189th";
+
+    /// <summary>
+    /// The clan blurb in the footer of YouTube descriptions; <c>{invite}</c> is
+    /// replaced with the invite link. Blank leaves the footer at the credit line.
+    /// </summary>
+    public string YouTubeDescriptionAbout { get; set; } = """
+        Want to be part of the organized chaos? Come squad up with the 189th.
+
+        We're an active gaming clan across many games: squads on comms, regular
+        clan events, ranks you earn by showing up, and a crew that makes every match
+        more fun, win or lose. PC and all consoles welcome.
+
+        Join the clan on Discord: {invite}
+        Learn more: https://189th-clan.com
+        """;
 
     /// <summary>
     /// Upscale clips whose shorter side is below

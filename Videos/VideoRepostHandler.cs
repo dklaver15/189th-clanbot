@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using ClanGuardBot.Data;
 using ClanGuardBot.Models;
 using ClanGuardBot.Services;
@@ -20,16 +21,32 @@ namespace ClanGuardBot.Handlers;
 /// ── What it does ──
 /// When a member posts a message carrying at least one video attachment, the
 /// bot leaves the post as it is and forwards it to the upload channel. A
-/// native Discord forward re-uploads nothing, so no size limit applies. It
-/// then replies to the forward with who posted it, a jump link and one
-/// "Upload" button per video. Messages without a video are ignored, and with
-/// no upload channel set nothing happens at all.
+/// native Discord forward re-uploads nothing, but Discord refuses to forward a
+/// post whose attachments add up to too much (error 40005); that post gets the
+/// card on its own, without a forward. Otherwise the bot replies to the forward
+/// with who posted it, a jump link and one "Upload" button per video. Messages
+/// without a video are ignored, and with no upload channel set nothing happens
+/// at all. A clip posted straight into the upload channel is not forwarded: the
+/// bot replies to it in place with the same card, and credits a member the post
+/// mentions instead of its author.
 ///
 /// Pressing "Upload" (holders of <see cref="BotConfig.VideoUploadRoleId"/>, plus
 /// Administrators) asks whether the clip goes to YouTube as a normal video or
 /// as a Short (and its framing), then a form sets Start, End and Title; see
-/// VideoRepostHandler.Upload.cs. Each clip is uploaded once; afterwards its
-/// button is the link.
+/// VideoRepostHandler.Upload.cs. The description carries the clan blurb and a
+/// tracked YouTube invite. The form ends in "Publish now" or "Add to queue".
+/// Each clip is uploaded once; afterwards its button is the link, and the
+/// credited member can be pinged that the clip is live (VideoRepostHandler.Ping.cs;
+/// off until the Media Team turns it on with /youtube live-ping).
+///
+/// ── Upload queue ──
+/// "Add to queue" renders the clip now and keeps the file in the queue folder
+/// (status Queued, VideoRepostHandler.Queue.cs). VideoQueueService uploads the
+/// head of the queue at each scheduled slot, once after downtime if a slot was
+/// missed. The queue channel (<see cref="BotConfig.VideoQueueChannelId"/>) holds
+/// a Media panel and a Queue panel with per-clip controls (move to top, pull
+/// back, publish now); see VideoRepostHandler.QueuePanel.cs. The schedule is
+/// edited with /youtube schedule.
 ///
 /// ── Original deleted ──
 /// A forward is a snapshot: it keeps showing the post after the member or
@@ -62,7 +79,8 @@ namespace ClanGuardBot.Handlers;
 ///
 /// An upload dies with the process, so on the first Ready after
 /// a start any row still Uploading is put back to Pending and its button
-/// re-enabled (a disabled button can't be clicked to recover it).
+/// re-enabled (a disabled button can't be clicked to recover it). Queued clips
+/// stay queued: only a slot upload's lock is lifted, so the clip is tried again.
 ///
 /// ── Threading ──
 /// Forwards, downloads, encodes and uploads can take seconds to minutes, so the
@@ -147,28 +165,45 @@ public sealed partial class VideoRepostHandler
         client.ModalSubmitted  += OnModalSubmitted;
         client.MessageDeleted  += OnMessageDeleted;
         client.MessagesBulkDeleted += OnMessagesBulkDeleted;
+        client.SelectMenuExecuted  += OnSelectMenuExecuted;
+        client.SlashCommandExecuted += OnSlashCommandExecuted;
         client.Ready           += OnReady;
     }
 
     private Task OnReady()
     {
-        if (Interlocked.Exchange(ref _recoveredStuckUploads, 1) == 1) return Task.CompletedTask;
+        var firstReady = Interlocked.Exchange(ref _recoveredStuckUploads, 1) == 0;
 
         _ = Task.Run(async () =>
         {
-            try
+            if (firstReady)
             {
-                await RecoverStuckUploadsAsync();
+                try
+                {
+                    await RecoverStuckUploadsAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to recover video uploads interrupted by a restart");
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to recover video uploads interrupted by a restart");
-            }
+            // Every Ready: a panel deleted while the bot was away is posted again.
+            await TryRefreshPanelsAsync();
         });
         return Task.CompletedTask;
     }
 
     private async Task RecoverStuckUploadsAsync()
+    {
+        // Queued clips are never reset here (a restart must not empty the queue):
+        // only their slot-upload locks are lifted, so they are tried again.
+        await RecoverQueueAsync();
+        await ResetInterruptedUploadsAsync();
+        await DeleteOrphanQueueFilesAsync();
+    }
+
+    /// <summary>Puts uploads a restart cut off (Uploading) back to Pending and re-enables their buttons.</summary>
+    private async Task ResetInterruptedUploadsAsync()
     {
         List<VideoSubmission> stuck;
         using (var scope = _services.CreateScope())
@@ -221,7 +256,8 @@ public sealed partial class VideoRepostHandler
         if (message is not SocketUserMessage msg) return Task.CompletedTask;
         if (msg.Author.IsBot || msg.Author.IsWebhook) return Task.CompletedTask;
         if (msg.Channel is not SocketTextChannel channel) return Task.CompletedTask;
-        if (!_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
+        var direct = _config.VideoUploadChannelId != 0 && channel.Id == _config.VideoUploadChannelId;
+        if (!direct && !_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
         if (!msg.Attachments.Any(IsVideo)) return Task.CompletedTask;
 
         if (_config.VideoUploadChannelId == 0)
@@ -239,12 +275,12 @@ public sealed partial class VideoRepostHandler
         {
             try
             {
-                await ForwardAsync(msg, channel);
+                if (direct) await ReplyInPlaceAsync(msg, channel);
+                else await ForwardAsync(msg, channel);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Forwarding video post {MessageId} from #{Channel} to the upload channel failed",
-                    msg.Id, channel.Name);
+                _logger.LogError(ex, "Handling video post {MessageId} in #{Channel} failed", msg.Id, channel.Name);
             }
             finally
             {
@@ -253,6 +289,9 @@ public sealed partial class VideoRepostHandler
         });
         return Task.CompletedTask;
     }
+
+    /// <summary>Discord's "Message size exceeds maximum allowed" (40005) on a forward.</summary>
+    internal static bool IsForwardTooLarge(HttpException ex) => (int?)ex.DiscordCode == 40005;
 
     /// <summary>
     /// Forwards the member's post to the upload channel, replies to the forward
@@ -300,11 +339,17 @@ public sealed partial class VideoRepostHandler
             })
             .ToList();
 
-        IUserMessage forward;
+        IUserMessage? forward = null;
         try
         {
             forward = await uploadChannel.SendMessageAsync(
                 messageReference: new MessageReference(msg.Id, channel.Id, channel.Guild.Id, true, MessageReferenceType.Forward));
+        }
+        catch (HttpException ex) when (IsForwardTooLarge(ex))
+        {
+            _logger.LogInformation(
+                "Video post {MessageId} in #{Channel} is too big to forward; posted the Upload card on its own",
+                msg.Id, channel.Name);
         }
         catch (HttpException)
         {
@@ -320,14 +365,14 @@ public sealed partial class VideoRepostHandler
         try
         {
             reply = await uploadChannel.SendMessageAsync(
-                VideoUploadCard.BuildText(rows[0], originalDeleted: false),
+                VideoUploadCard.BuildText(rows[0], originalDeleted: false, tooBig: forward is null),
                 allowedMentions: AllowedMentions.None,
-                messageReference: new MessageReference(forward.Id),
+                messageReference: forward is null ? null : new MessageReference(forward.Id),
                 components: VideoUploadCard.BuildComponents(rows));
         }
         catch
         {
-            await TryDeleteAsync(forward);
+            if (forward is not null) await TryDeleteAsync(forward);
             throw;
         }
 
@@ -342,7 +387,7 @@ public sealed partial class VideoRepostHandler
         catch
         {
             await TryDeleteAsync(reply);
-            await TryDeleteAsync(forward);
+            if (forward is not null) await TryDeleteAsync(forward);
             throw;
         }
 
@@ -350,18 +395,158 @@ public sealed partial class VideoRepostHandler
             "Forwarded {Count} video(s) from {User} in #{Channel} to #{UploadChannel} (original {Original} → reply {Reply})",
             rows.Count, posterName, channel.Name, uploadChannel.Name, msg.Id, reply.Id);
 
-        // The member (or moderation) may have deleted the post between the forward
-        // and the save, when the deletion handler still found no rows to mark. Check
-        // once now. The forward itself worked, so a failure here is only a warning.
+        await RecheckOriginalAfterSaveAsync(channel.Id, msg.Id);
+    }
+
+    /// <summary>
+    /// The member (or moderation) may have deleted the post before its rows were
+    /// saved, when the deletion handler still found nothing to mark. Check once
+    /// after the save. The card itself worked, so a failure here is only a warning.
+    /// </summary>
+    private async Task RecheckOriginalAfterSaveAsync(ulong channelId, ulong messageId)
+    {
         try
         {
-            if (await OriginalConfirmedGoneAsync(channel.Id, msg.Id))
-                await MarkOriginalDeletedAsync(msg.Id);
+            if (await OriginalConfirmedGoneAsync(channelId, messageId))
+                await MarkOriginalDeletedAsync(messageId);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not re-check whether video post {MessageId} was deleted while it was forwarded", msg.Id);
+            _logger.LogWarning(ex, "Could not re-check whether video post {MessageId} was deleted before its card was saved", messageId);
         }
+    }
+
+    /// <summary>
+    /// The member credited for a clip posted straight into the upload channel: the
+    /// first user mentioned in the post (in content order) who is not a bot,
+    /// otherwise the poster. Role, @everyone and @here mentions never count.
+    /// </summary>
+    internal static ulong CreditedUserId(string rawContent, ulong authorId, Func<ulong, bool> isBot)
+    {
+        foreach (Match m in UserMentionRegex().Matches(rawContent))
+        {
+            if (ulong.TryParse(m.Groups[1].ValueSpan, out var id) && !isBot(id)) return id;
+        }
+        return authorId;
+    }
+
+    /// <summary>
+    /// The post text kept for the YouTube description: the credited member's own
+    /// mention is dropped (the credit line names them), other known tokens become
+    /// readable names via <paramref name="tokenNames"/>, and any leftover mention
+    /// or channel token is removed.
+    /// </summary>
+    internal static string DirectPostText(string rawContent, ulong creditedUserId, IReadOnlyDictionary<string, string> tokenNames)
+    {
+        var text = rawContent
+            .Replace($"<@{creditedUserId}>", "")
+            .Replace($"<@!{creditedUserId}>", "");
+        foreach (var (token, name) in tokenNames) text = text.Replace(token, name);
+        text = LeftoverTokenRegex().Replace(text, "");
+
+        var lines = text.Replace("\r\n", "\n").Split('\n')
+            .Select(l => SpaceRunRegex().Replace(l, " ").Trim())
+            .ToList();
+        while (lines.Count > 0 && lines[0].Length == 0) lines.RemoveAt(0);
+        while (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+        return string.Join("\n", lines);
+    }
+
+    [GeneratedRegex(@"<@!?(\d+)>")] private static partial Regex UserMentionRegex();
+    [GeneratedRegex(@"<[@#][^>]*>")] private static partial Regex LeftoverTokenRegex();
+    [GeneratedRegex(@" {2,}")] private static partial Regex SpaceRunRegex();
+
+    /// <summary>
+    /// A clip posted straight into the upload channel: replies to the post with the
+    /// Upload button(s), crediting a mentioned member when there is one, and saves one
+    /// row per video. The member's post is never touched.
+    /// </summary>
+    private async Task ReplyInPlaceAsync(SocketUserMessage msg, SocketTextChannel channel)
+    {
+        using (var scope = _services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            if (await db.VideoSubmissions.AnyAsync(v => v.OriginalMessageId == msg.Id)) return;
+        }
+
+        var credited = CreditedUserId(msg.Content ?? string.Empty, msg.Author.Id,
+            id => msg.MentionedUsers.FirstOrDefault(u => u.Id == id)?.IsBot ?? false);
+        IUser creditedUser = credited == msg.Author.Id
+            ? msg.Author
+            : msg.MentionedUsers.FirstOrDefault(u => u.Id == credited) ?? msg.Author;
+        var posterName = (creditedUser as SocketGuildUser)?.DisplayName
+            ?? creditedUser.GlobalName ?? creditedUser.Username;
+
+        var tokens = new Dictionary<string, string>();
+        foreach (var u in msg.MentionedUsers)
+        {
+            var name = "@" + ((u as SocketGuildUser)?.DisplayName ?? u.GlobalName ?? u.Username);
+            tokens[$"<@{u.Id}>"]  = name;
+            tokens[$"<@!{u.Id}>"] = name;
+        }
+        foreach (var r in msg.MentionedRoles)    tokens[$"<@&{r.Id}>"] = "@" + r.Name;
+        foreach (var c in msg.MentionedChannels) tokens[$"<#{c.Id}>"]  = "#" + c.Name;
+
+        var content     = DirectPostText(msg.Content ?? string.Empty, credited, tokens);
+        var attachments = msg.Attachments.ToList();
+        var now         = DateTime.UtcNow;
+        var rows = Enumerable.Range(0, attachments.Count)
+            .Where(i => IsVideo(attachments[i]))
+            .Select(i => new VideoSubmission
+            {
+                GuildId           = channel.Guild.Id,
+                ChannelId         = channel.Id,
+                AttachmentIndex   = i,
+                KeptOriginal      = true,
+                FileName          = attachments[i].Filename,
+                OriginalChannelId = channel.Id,
+                OriginalMessageId = msg.Id,
+                PosterUserId      = credited,
+                PosterName        = posterName,
+                OriginalContent   = content,
+                PostedUtc         = now,
+                Width             = attachments[i].Width,
+                Height            = attachments[i].Height,
+            })
+            .ToList();
+
+        IUserMessage reply;
+        try
+        {
+            reply = await msg.ReplyAsync(
+                VideoUploadCard.BuildText(rows[0], originalDeleted: false),
+                allowedMentions: AllowedMentions.None,
+                components: VideoUploadCard.BuildComponents(rows));
+        }
+        catch (HttpException)
+        {
+            // A member who deletes their post straight away beats the reply to it;
+            // that's not an error. Anything else still is.
+            if (!await OriginalConfirmedGoneAsync(channel.Id, msg.Id)) throw;
+            _logger.LogInformation(
+                "Video post {MessageId} in #{Channel} was deleted before it could be answered", msg.Id, channel.Name);
+            return;
+        }
+
+        try
+        {
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            foreach (var row in rows) row.MessageId = reply.Id;
+            db.VideoSubmissions.AddRange(rows);
+            await db.SaveChangesAsync();
+        }
+        catch
+        {
+            await TryDeleteAsync(reply);
+            throw;
+        }
+
+        _logger.LogInformation(
+            "Replied with {Count} Upload button(s) to a clip posted in #{Channel} by {User} (post {Original} -> reply {Reply})",
+            rows.Count, channel.Name, posterName, msg.Id, reply.Id);
+
+        await RecheckOriginalAfterSaveAsync(channel.Id, msg.Id);
     }
 
     /// <summary>
@@ -371,19 +556,19 @@ public sealed partial class VideoRepostHandler
     /// </summary>
     private async Task<int> MarkOriginalDeletedAsync(ulong originalMessageId)
     {
-        IReadOnlyList<(ulong ChannelId, ulong MessageId)> replies;
-        using (var scope = _services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
-            replies = await VideoSubmissionStore.MarkOriginalDeletedAsync(db, originalMessageId);
-        }
+        // Queued clips leave the queue here, so it's a queue write. Callers must not
+        // hold the queue lock.
+        var result = await InQueueLockAsync(db => VideoSubmissionStore.MarkOriginalDeletedAsync(db, originalMessageId));
 
-        foreach (var (channelId, messageId) in replies)
+        foreach (var (rowId, file) in result.QueuedFiles) DeleteQueuedFiles(rowId, file);
+
+        foreach (var (channelId, messageId) in result.Replies)
         {
             if (await FetchMessageAsync(channelId, messageId) is IUserMessage reply)
                 await WithdrawOrRedrawAsync(reply);
         }
-        return replies.Count;
+        if (result.QueuedFiles.Count > 0) await TryRefreshPanelsAsync();
+        return result.Replies.Count;
     }
 
     /// <summary>
@@ -449,16 +634,24 @@ public sealed partial class VideoRepostHandler
     }
 
     /// <summary>True only when Discord confirms the message is gone; a failed check counts as still there.</summary>
-    private async Task<bool> OriginalConfirmedGoneAsync(ulong channelId, ulong messageId)
+    private async Task<bool> OriginalConfirmedGoneAsync(ulong channelId, ulong messageId) =>
+        (await CheckOriginalAsync(channelId, messageId)).Gone;
+
+    /// <summary>
+    /// Fetches the member's post once. Gone only when Discord confirms it; a failed
+    /// check counts as still there, with no message to look at.
+    /// </summary>
+    private async Task<(bool Gone, IMessage? Message)> CheckOriginalAsync(ulong channelId, ulong messageId)
     {
         try
         {
-            return await FetchMessageAsync(channelId, messageId) is null;
+            var message = await FetchMessageAsync(channelId, messageId);
+            return (message is null, message);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Could not check whether original {MessageId} still exists", messageId);
-            return false;
+            return (false, null);
         }
     }
 
@@ -477,9 +670,13 @@ public sealed partial class VideoRepostHandler
         }
     }
 
+    private bool IsWatchedChannel(ulong channelId) =>
+        _config.VideoRepostChannelIds.Contains(channelId)
+        || (_config.VideoUploadChannelId != 0 && channelId == _config.VideoUploadChannelId);
+
     private Task OnMessageDeleted(Cacheable<IMessage, ulong> message, Cacheable<IMessageChannel, ulong> channel)
     {
-        if (!_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
+        if (!IsWatchedChannel(channel.Id)) return Task.CompletedTask;
 
         _ = Task.Run(() => HandleOriginalDeletedAsync(message.Id));
         return Task.CompletedTask;
@@ -489,7 +686,7 @@ public sealed partial class VideoRepostHandler
     private Task OnMessagesBulkDeleted(
         IReadOnlyCollection<Cacheable<IMessage, ulong>> messages, Cacheable<IMessageChannel, ulong> channel)
     {
-        if (!_config.VideoRepostChannelIds.Contains(channel.Id)) return Task.CompletedTask;
+        if (!IsWatchedChannel(channel.Id)) return Task.CompletedTask;
 
         var ids = messages.Select(m => m.Id).ToList();
         _ = Task.Run(async () =>
@@ -523,6 +720,10 @@ public sealed partial class VideoRepostHandler
             handle = () => HandleUploadClickAsync(component, customId);
         else if (customId.StartsWith(ChoicePrefix, StringComparison.Ordinal))
             handle = () => HandleUploadChoiceAsync(component, customId);
+        else if (customId.StartsWith(PublishChoicePrefix, StringComparison.Ordinal))
+            handle = () => HandlePublishChoiceAsync(component, customId);
+        else if (customId.StartsWith(VideoQueuePanel.Prefix, StringComparison.Ordinal))
+            handle = () => HandleQueueButtonAsync(component, customId);
         else
             return Task.CompletedTask;
 
@@ -533,9 +734,15 @@ public sealed partial class VideoRepostHandler
     private Task OnModalSubmitted(SocketModal modal)
     {
         var customId = modal.Data.CustomId ?? string.Empty;
-        if (!customId.StartsWith(FormPrefix, StringComparison.Ordinal)) return Task.CompletedTask;
+        Func<Task> handle;
+        if (customId.StartsWith(FormPrefix, StringComparison.Ordinal))
+            handle = () => HandleUploadFormAsync(modal, customId);
+        else if (customId == VideoQueuePanel.ScheduleFormId)
+            handle = () => HandleScheduleFormAsync(modal);
+        else
+            return Task.CompletedTask;
 
-        _ = Task.Run(() => RunInteractionAsync(modal, customId, () => HandleUploadFormAsync(modal, customId)));
+        _ = Task.Run(() => RunInteractionAsync(modal, customId, handle));
         return Task.CompletedTask;
     }
 
@@ -579,7 +786,7 @@ public sealed partial class VideoRepostHandler
         if (ResolveAttachmentIndex(names, submission.AttachmentIndex, submission.FileName) is { } index)
             return original.Attachments.ElementAt(index);
 
-        if (!names.Contains(submission.FileName))
+        if (ClipRemovedFromPost(names, submission.AttachmentIndex, submission.FileName))
             throw new OriginalDeletedException("This clip was removed from the original post, so it can't be uploaded.");
         throw new InvalidOperationException(
             "The original post was edited and this clip can't be told apart from another one with the same name.");
@@ -599,6 +806,14 @@ public sealed partial class VideoRepostHandler
         var matches = Enumerable.Range(0, fileNames.Count).Where(i => fileNames[i] == storedFileName).ToList();
         return matches.Count == 1 ? matches[0] : null;
     }
+
+    /// <summary>
+    /// True when the member edited the stored video out of their post: it can't be
+    /// found (<see cref="ResolveAttachmentIndex"/>) and no attachment has its name.
+    /// Same-named clips that can't be told apart don't count as removed.
+    /// </summary>
+    internal static bool ClipRemovedFromPost(IReadOnlyList<string> fileNames, int storedIndex, string storedFileName) =>
+        ResolveAttachmentIndex(fileNames, storedIndex, storedFileName) is null && !fileNames.Contains(storedFileName);
 
     /// <summary>REST fetch (bypassing the gateway cache); null if the message is gone.</summary>
     private async Task<IMessage?> FetchMessageAsync(ulong channelId, ulong messageId)
@@ -648,11 +863,40 @@ public sealed partial class VideoRepostHandler
         return title[..cut].TrimEnd() + "…" + suffix;
     }
 
-    private static string BuildDescription(VideoSubmission s, string guildName)
+    /// <summary>
+    /// The description's footer: who made the clip, then the clan blurb with the
+    /// invite filled in (left out when the blurb is blank).
+    /// </summary>
+    internal static string BuildFooter(VideoSubmission s, string guildName, string aboutTemplate, string inviteUrl)
     {
         var credit = $"Clip by {s.PosterName}, shared in the {guildName} Discord on {s.PostedUtc:MMMM d, yyyy}.";
-        var text = s.OriginalContent.Trim();
-        return text.Length == 0 ? credit : $"{text}\n\n{credit}";
+        var about = aboutTemplate.Replace("{invite}", inviteUrl).ReplaceLineEndings("\n").Trim();
+        return about.Length == 0 ? credit : $"{credit}\n\n{about}";
+    }
+
+    /// <summary>
+    /// Everything the YouTube upload is made from, read off the row alone (the
+    /// form's title and hashtags were saved on it at the claim).
+    /// </summary>
+    internal async Task<YouTubeUploadMetadata> BuildMetadataAsync(VideoSubmission s)
+    {
+        string? invite = null;
+        if (_client?.GetHomeGuild(_config) is { } home)
+        {
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+            invite = await YouTubeInvite.FindUrlAsync(db, home.Id, _config.YouTubeInviteLabel);
+        }
+
+        var guildName = _client?.GetGuild(s.GuildId)?.Name ?? "clan";
+        var hashtags = Hashtags.Parse(s.Hashtags);
+        if (s.Kind == VideoSubmissionKind.Short) hashtags = Hashtags.WithShorts(hashtags);
+
+        return new YouTubeUploadMetadata(
+            s.Title ?? "",
+            s.OriginalContent.Trim(),
+            BuildFooter(s, guildName, _config.YouTubeDescriptionAbout, invite ?? _config.YouTubeFallbackInviteUrl),
+            hashtags);
     }
 
     // ─── Shared helpers ──────────────────────────────────────────────
@@ -683,13 +927,16 @@ public sealed partial class VideoRepostHandler
             // with the buttons. Messages from before forwarding (old reposts, and
             // replies left in place under oversized clips) keep their own text.
             var forwarded = rows[0].OriginalChannelId is { } originalChannelId && originalChannelId != rows[0].ChannelId;
+            var direct    = rows[0].OriginalChannelId == rows[0].ChannelId
+                            && rows[0].ChannelId == _config.VideoUploadChannelId;
             var deleted   = rows.Any(r => r.Status == VideoSubmissionStatus.OriginalDeleted);
             await message.ModifyAsync(p =>
             {
                 p.Components = VideoUploadCard.BuildComponents(rows);
-                if (forwarded)
+                if (forwarded || direct)
                 {
-                    p.Content         = VideoUploadCard.BuildText(rows[0], deleted);
+                    p.Content         = VideoUploadCard.BuildText(rows[0], deleted,
+                        tooBig: forwarded && message.Content?.Contains(VideoUploadCard.TooBigLine) == true);
                     p.AllowedMentions = AllowedMentions.None;
                 }
             });

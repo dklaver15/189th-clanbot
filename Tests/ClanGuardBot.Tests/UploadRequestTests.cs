@@ -98,12 +98,4 @@ public class UploadRequestTests
     [Fact]
     public void Typed_hashtags_are_cleaned_onto_the_settings() =>
         Assert.Equal(new[] { "Battlefield", "clutch" }, Ok("0:00", null, hashtags: "#Battlefield, #clutch #battlefield").Hashtags);
-
-    [Fact]
-    public void A_short_goes_to_youtube_with_Shorts_last() =>
-        Assert.Equal(new[] { "Battlefield", "Shorts" }, Ok("0:00", null, hashtags: "#Shorts #Battlefield").YouTubeHashtags);
-
-    [Fact]
-    public void A_video_goes_to_youtube_with_its_hashtags_as_typed() =>
-        Assert.Equal(new[] { "Battlefield" }, Ok("0:00", null, kind: VideoSubmissionKind.Video, hashtags: "#Battlefield").YouTubeHashtags);
 }
