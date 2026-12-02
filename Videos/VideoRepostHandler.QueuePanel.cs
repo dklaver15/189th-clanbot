@@ -82,34 +82,57 @@ public sealed partial class VideoRepostHandler
             {
                 var times = await ScheduleTimesAsync();
                 bool inviteFound, livePing;
-                VideoSubmission? head;
+                VideoSubmission? next;
                 using (var scope = _services.CreateScope())
                 {
                     var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
                     inviteFound = await YouTubeInvite.FindUrlAsync(db, guild.Id, _config.YouTubeInviteLabel) is not null;
-                    head = await VideoQueueStore.HeadAsync(db, guild.Id);
+                    next = await VideoQueueStore.NextToUploadAsync(db, guild.Id);
                     livePing = await LivePingSetting.IsOnAsync(db);
                 }
-                return VideoQueuePanel.BuildMediaPanel(times, inviteFound, MediaPanelProblem(head),
-                    _config.YouTubeInviteLabel, _config.YouTubeFallbackInviteUrl, livePing);
+                return VideoQueuePanel.BuildMediaPanel(times, inviteFound, MediaPanelProblem(next),
+                    _config.YouTubeInviteLabel, _config.YouTubeFallbackInviteUrl, livePing,
+                    UploadSchedule.ZoneName(ScheduleZone));
             },
             // Its button never changes, so an unchanged text needs no edit.
             skipWhenSameContent: true);
     }
 
-    /// <summary>What's wrong, for the Media panel's status line: a head that failed its last upload, low disk. Null when nothing.</summary>
-    private string? MediaPanelProblem(VideoSubmission? head)
+    /// <summary>
+    /// What's wrong, for the Media panel's status line: the next clip to upload failed
+    /// its last try, low disk. Null when nothing.
+    /// </summary>
+    private string? MediaPanelProblem(VideoSubmission? next)
     {
         var problems = new List<string>();
-        if (head is { QueueUploadAttempts: > 0, SlotUploadStartedUtc: null })
+        if (next is { QueueUploadAttempts: > 0, SlotUploadStartedUtc: null })
         {
-            var title = string.IsNullOrWhiteSpace(head.Title) ? "the next clip" : $"\"{head.Title.Trim()}\"";
-            var error = string.IsNullOrWhiteSpace(head.LastError) ? "" : $" ({head.LastError.Trim().TrimEnd('.')})";
+            var title = string.IsNullOrWhiteSpace(next.Title) ? "the next clip" : $"\"{next.Title.Trim()}\"";
+            var error = string.IsNullOrWhiteSpace(next.LastError) ? "" : $" ({next.LastError.Trim().TrimEnd('.')})";
             problems.Add($"⚠️ The last upload of {title} failed{error}. It stays first in line.");
         }
         if (!HasRoomToQueue(QueueDirectory()))
             problems.Add($"⚠️ Less than {_config.VideoQueueMinFreeDiskGb} GB free on the server, so clips can't be queued (Publish now still works).");
         return problems.Count == 0 ? null : string.Join("\n", problems);
+    }
+
+    /// <summary>Posts <paramref name="text"/> in the queue channel, mentioning nobody. Never throws.</summary>
+    internal async Task PostQueueNoticeAsync(string text)
+    {
+        try
+        {
+            if (_client?.GetChannel(_config.VideoQueueChannelId) is not IMessageChannel channel)
+            {
+                _logger.LogWarning("Video queue channel {ChannelId} not found, so this notice wasn't posted: {Notice}",
+                    _config.VideoQueueChannelId, text);
+                return;
+            }
+            await channel.SendMessageAsync(text, allowedMentions: AllowedMentions.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Couldn't post a notice in the video queue channel: {Notice}", text);
+        }
     }
 
     /// <summary>Both panels, logging rather than throwing.</summary>
@@ -393,6 +416,8 @@ public sealed partial class VideoRepostHandler
             {
                 { Status: VideoSubmissionStatus.OriginalDeleted } =>
                     "The original post was deleted, so it left the queue instead.",
+                { Status: VideoSubmissionStatus.Pending, LastError: QueuedFileMissingReason } =>
+                    QueuedFileMissingNotice(VideoQueuePanel.TitleOf(row!)),
                 { Status: VideoSubmissionStatus.Queued, SlotUploadStartedUtc: null } a when a.QueueUploadAttempts > row!.QueueUploadAttempts =>
                     $"The upload failed{(string.IsNullOrWhiteSpace(a.LastError) ? "" : $" ({a.LastError.Trim().TrimEnd('.')})")}. It stays in the queue.",
                 { Status: VideoSubmissionStatus.Queued, SlotUploadStartedUtc: null } =>
@@ -450,7 +475,8 @@ public sealed partial class VideoRepostHandler
         new ModalBuilder()
             .WithTitle("Upload schedule")
             .WithCustomId(VideoQueuePanel.ScheduleFormId)
-            .AddTextInput(label: "Times (Eastern), comma-separated", customId: VideoQueuePanel.ScheduleInputId,
+            .AddTextInput(label: VideoQueuePanel.ScheduleInputLabel(UploadSchedule.ZoneName(ScheduleZone)),
+                customId: VideoQueuePanel.ScheduleInputId,
                 style: TextInputStyle.Short, placeholder: "11:00, 19:00", minLength: 1, maxLength: 100, required: true,
                 value: UploadSchedule.Format(await ScheduleTimesAsync()))
             .Build();
@@ -474,7 +500,7 @@ public sealed partial class VideoRepostHandler
         var zone = ScheduleZone;
         var next = UploadSchedule.SlotsAfter(DateTime.UtcNow, times, zone).Take(3).Select(s => UploadSchedule.FormatSlot(s, zone));
         var schedule = string.Join(", ", times.Select(t => t.ToString("h:mm tt", CultureInfo.InvariantCulture)));
-        await TryFollowupAsync(modal, $"Schedule saved: {schedule} Eastern. Next slots: {string.Join(", ", next)}.");
+        await TryFollowupAsync(modal, $"Schedule saved: {schedule} {UploadSchedule.ZoneName(zone)}. Next slots: {string.Join(", ", next)}.");
         await TryRefreshPanelsAsync();
     }
 
@@ -499,5 +525,6 @@ public sealed partial class VideoRepostHandler
             state.LastQueueSlotUtc = VideoQueueService.RebaseAfterEdit(
                 DateTime.SpecifyKind(last, DateTimeKind.Utc), DateTime.UtcNow, times, ScheduleZone);
         await db.SaveChangesAsync();
+        ScheduleEdited.Signal();
     }
 }

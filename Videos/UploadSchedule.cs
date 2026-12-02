@@ -83,12 +83,31 @@ public static partial class UploadSchedule
     public static string Format(IReadOnlyList<TimeOnly> times) =>
         string.Join(", ", times.Select(t => t.ToString("HH:mm", CultureInfo.InvariantCulture)));
 
-    /// <summary>"Thu Nov 19, 11:00 AM ET", or without " ET" when <paramref name="includeZone"/> is false.</summary>
+    /// <summary>
+    /// "Thu Nov 19, 11:00 AM Eastern", or without the zone (<see cref="ZoneName"/>)
+    /// when <paramref name="includeZone"/> is false.
+    /// </summary>
     public static string FormatSlot(DateTime slotUtc, TimeZoneInfo zone, bool includeZone = true)
     {
         var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(slotUtc, DateTimeKind.Utc), zone);
         var text = local.ToString("ddd MMM d, h:mm tt", CultureInfo.InvariantCulture);
-        return includeZone ? text + " ET" : text;
+        return includeZone ? $"{text} {ZoneName(zone)}" : text;
+    }
+
+    /// <summary>
+    /// The zone's everyday name, the one schedule texts show: "Eastern" for
+    /// America/New_York (from "Eastern Standard Time"), "UTC" for UTC. A zone
+    /// without such a name shows its id, which is never wrong, only less friendly.
+    /// </summary>
+    public static string ZoneName(TimeZoneInfo zone)
+    {
+        if (zone.HasSameRules(TimeZoneInfo.Utc)) return "UTC";
+
+        const string suffix = " Standard Time";
+        var name = zone.StandardName;
+        return name.EndsWith(suffix, StringComparison.Ordinal) && name.Length > suffix.Length
+            ? name[..^suffix.Length]
+            : zone.Id;
     }
 
     /// <summary>

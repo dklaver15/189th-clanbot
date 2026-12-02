@@ -44,6 +44,12 @@ public sealed partial class VideoRepostHandler
 
     private const string ClipRemovedFromPostReason = "This clip was removed from the original post.";
 
+    private const string QueuedFileMissingReason = "Its prepared file was missing.";
+
+    /// <summary>Why a queued clip left the queue when its prepared file was missing, for the queue channel and Publish now.</summary>
+    internal static string QueuedFileMissingNotice(string title) =>
+        $"\"{title}\" left the queue because its prepared file was missing. Its Upload button is live again.";
+
     private readonly SemaphoreSlim _queueLock = new(1, 1);
 
     // Claimed clips waiting for Publish now or Add to queue, by row id.
@@ -58,6 +64,9 @@ public sealed partial class VideoRepostHandler
 
     private TimeZoneInfo? _scheduleZone;
 
+    /// <summary>Signalled when the schedule is saved, so the slot loop re-reads it at once.</summary>
+    internal WakeSignal ScheduleEdited { get; } = new();
+
     /// <summary>A claimed clip waiting for its uploader to pick Publish now or Add to queue.</summary>
     private sealed class PendingPublish(
         SocketModal modal, ulong userId, ulong messageId, int index, UploadSettings settings, IUserMessage? reply)
@@ -71,6 +80,9 @@ public sealed partial class VideoRepostHandler
 
         /// <summary>The private message carrying the two buttons; null until it's sent.</summary>
         public RestFollowupMessage? ChoiceMessage { get; set; }
+
+        /// <summary>The same choice as a new entry, so the old entry's timeout no longer matches it.</summary>
+        public PendingPublish Renewed() => new(Modal, UserId, MessageId, Index, Settings, Reply);
     }
 
     // ─── Custom ids ──────────────────────────────────────────────────
@@ -211,11 +223,13 @@ public sealed partial class VideoRepostHandler
 
     /// <summary>
     /// Add to queue was picked, but the disk filled up since the choice was offered:
-    /// the claim stays and Publish now is offered again on its own, still under the
-    /// choice's timeout. If that can't be sent, the claim is released.
+    /// the claim stays and Publish now is offered again on its own, with a full
+    /// timeout of its own. If that can't be sent, the claim is released.
     /// </summary>
     private async Task ReofferPublishNowAsync(SocketInteraction interaction, int rowId, PendingPublish pending)
     {
+        // A new entry: the first offer's timeout matches only the old one, so it can't end this one early.
+        pending = pending.Renewed();
         var (text, buttons) = PublishChoice(rowId, queueSlot: null);
         _pendingPublishes[rowId] = pending;
         try
@@ -225,7 +239,6 @@ public sealed partial class VideoRepostHandler
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not offer Publish now again for video {RowId}", rowId);
-            // The earlier timeout may have taken the entry already; then it owns the release.
             if (!_pendingPublishes.TryRemove(new KeyValuePair<int, PendingPublish>(rowId, pending))) return;
 
             var (released, originalDeleted) = await ReleaseUnusedClaimAsync(
@@ -237,7 +250,6 @@ public sealed partial class VideoRepostHandler
             return;
         }
 
-        // The first timeout may have come while the entry was out, and then it gave up.
         _ = Task.Run(() => ExpirePublishChoiceAsync(rowId, pending));
     }
 
@@ -391,9 +403,18 @@ public sealed partial class VideoRepostHandler
                         original.Attachments.Select(a => a.Filename).ToList(), row.AttachmentIndex, row.FileName))
                 {
                     _logger.LogInformation("Queued video {RowId} was removed from its original post, so it left the queue", rowId);
-                    await DropRemovedClipAsync(row);
+                    await DropFromQueueAsync(row, VideoSubmissionStatus.OriginalDeleted, ClipRemovedFromPostReason);
                     return false;
                 }
+            }
+
+            // It can never upload without its file, so it mustn't stay first in line.
+            if (ResolveQueuedFile(row) is null)
+            {
+                _logger.LogWarning("The prepared file of queued video {RowId} is missing, so it left the queue", rowId);
+                if (await DropFromQueueAsync(row, VideoSubmissionStatus.Pending, QueuedFileMissingReason))
+                    await PostQueueNoticeAsync("⚠️ " + QueuedFileMissingNotice(VideoQueuePanel.TitleOf(row)));
+                return false;
             }
 
             locked = await InQueueLockAsync(db => VideoQueueStore.TryLockAsync(db, rowId, DateTime.UtcNow), ct);
@@ -402,6 +423,10 @@ public sealed partial class VideoRepostHandler
                 _logger.LogInformation("Video {RowId} was moved out of the queue or locked meanwhile, so it wasn't published", rowId);
                 return false;
             }
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            return false; // shutting down
         }
         catch (Exception ex)
         {
@@ -414,16 +439,16 @@ public sealed partial class VideoRepostHandler
     }
 
     /// <summary>
-    /// A queued clip the member edited out of their post: it leaves the queue as
-    /// OriginalDeleted, its file is deleted, its card redrawn (or withdrawn, as for a
-    /// deleted post, when nothing from it is left) and the panels refreshed. A clip
-    /// that started uploading or left the queue meanwhile is left alone.
+    /// Takes a queued clip that can't go up out of the queue as <paramref name="status"/>
+    /// (see <see cref="VideoQueueStore.RemoveAsync"/>): its file is deleted, its card
+    /// redrawn (or withdrawn, as for a deleted post, when nothing from it is left) and
+    /// the panels refreshed. A clip that started uploading or left the queue meanwhile
+    /// is left alone; then it returns false.
     /// </summary>
-    private async Task DropRemovedClipAsync(VideoSubmission row)
+    private async Task<bool> DropFromQueueAsync(VideoSubmission row, VideoSubmissionStatus status, string reason)
     {
-        var file = await InQueueLockAsync(db => VideoQueueStore.RemoveAsync(
-            db, row.Id, VideoSubmissionStatus.OriginalDeleted, ClipRemovedFromPostReason));
-        if (file is null) return;
+        var file = await InQueueLockAsync(db => VideoQueueStore.RemoveAsync(db, row.Id, status, reason));
+        if (file is null) return false;
 
         DeleteQueuedFiles(row);
         try
@@ -436,6 +461,7 @@ public sealed partial class VideoRepostHandler
             _logger.LogWarning(ex, "Could not update the card of queued video {RowId} after it left the queue", row.Id);
         }
         await TryRefreshPanelsAsync();
+        return true;
     }
 
     /// <summary>The upload half of <see cref="PublishQueuedAsync"/>, for a clip this call locked. Never throws.</summary>
@@ -447,6 +473,13 @@ public sealed partial class VideoRepostHandler
             var path = ResolveQueuedFile(row)
                 ?? throw new FileNotFoundException("The queued clip's file is missing.", row.QueuedFilePath);
             youtubeId = await _youtube.UploadAsync(path, await BuildMetadataAsync(row), ct);
+        }
+        catch (Exception ex) when (ct.IsCancellationRequested)
+        {
+            // Stopped by shutdown, not failed: no attempt counted, and the lock stays
+            // for restart recovery to lift (RecoverQueueAsync).
+            _logger.LogInformation(ex, "Upload of queued video {RowId} was stopped by shutdown; it stays queued", row.Id);
+            return false;
         }
         catch (Exception ex)
         {

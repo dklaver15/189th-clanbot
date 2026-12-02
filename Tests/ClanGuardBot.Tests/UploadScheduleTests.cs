@@ -97,7 +97,25 @@ public class UploadScheduleTests
 
     [Fact]
     public void FormatSlot_reads_in_eastern() =>
-        Assert.Equal("Thu Nov 19, 11:00 AM ET", UploadSchedule.FormatSlot(Utc(2026, 11, 19, 16, 0), Zone));
+        Assert.Equal("Thu Nov 19, 11:00 AM Eastern", UploadSchedule.FormatSlot(Utc(2026, 11, 19, 16, 0), Zone));
+
+    [Fact]
+    public void FormatSlot_names_the_configured_zone() =>
+        Assert.Equal("Thu Nov 19, 4:00 PM UTC", UploadSchedule.FormatSlot(Utc(2026, 11, 19, 16, 0), TimeZoneInfo.Utc));
+
+    [Fact]
+    public void Zone_name_is_the_everyday_name_of_the_zone()
+    {
+        Assert.Equal("Eastern", UploadSchedule.ZoneName(Zone));
+        Assert.Equal("UTC", UploadSchedule.ZoneName(TimeZoneInfo.Utc));
+        Assert.Equal("Test", UploadSchedule.ZoneName(TimeZoneInfo.CreateCustomTimeZone(
+            "Test/Zone", TimeSpan.FromHours(3), "Test Zone", "Test Standard Time")));
+    }
+
+    [Fact]
+    public void Zone_name_falls_back_to_the_zone_id() =>
+        Assert.Equal("Test/Zone", UploadSchedule.ZoneName(TimeZoneInfo.CreateCustomTimeZone(
+            "Test/Zone", TimeSpan.FromHours(3), "Test Zone", "TZT")));
 
     [Fact]
     public void FormatSlot_can_leave_out_the_zone() =>

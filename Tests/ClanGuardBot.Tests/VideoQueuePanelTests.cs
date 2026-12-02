@@ -130,6 +130,23 @@ public class VideoQueuePanelTests
     }
 
     [Fact]
+    public void The_schedule_field_label_names_the_zone_when_it_fits()
+    {
+        Assert.Equal("Times (Eastern), comma-separated", VideoQueuePanel.ScheduleInputLabel("Eastern"));
+        Assert.Equal("Times, comma-separated", VideoQueuePanel.ScheduleInputLabel("America/Argentina/Buenos_Aires"));
+    }
+
+    [Fact]
+    public void The_media_panel_names_the_schedule_zone()
+    {
+        var (content, _) = VideoQueuePanel.BuildMediaPanel(
+            [new TimeOnly(11, 0)], inviteFound: true, problem: null, zoneName: "UTC");
+
+        Assert.Contains("**11:00 AM** UTC", content);
+        Assert.DoesNotContain("Eastern", content);
+    }
+
+    [Fact]
     public void The_media_panel_warns_about_a_missing_invite_and_names_the_command()
     {
         var (content, components) = VideoQueuePanel.BuildMediaPanel(
@@ -240,7 +257,7 @@ public class VideoQueuePanelTests
 
         Assert.Contains("11:00 AM, 7:00 PM", content);
         Assert.Contains("Eastern", content);
-        Assert.Contains("Thu Nov 19, 11:00 AM ET, Thu Nov 19, 7:00 PM ET, Fri Nov 20, 3:00 AM ET", content);
+        Assert.Contains("Thu Nov 19, 11:00 AM Eastern, Thu Nov 19, 7:00 PM Eastern, Fri Nov 20, 3:00 AM Eastern", content);
         var button = Assert.Single(Buttons(components));
         Assert.Equal("vidq:sched", button.CustomId);
         Assert.Equal("Edit schedule", button.Label);

@@ -54,6 +54,26 @@ internal static class VideoQueueStore
             .FirstOrDefaultAsync();
 
     /// <summary>
+    /// The clip the next slot takes: the first one not uploading now, or a locked one
+    /// already on YouTube, which only needs completing (see <see cref="AlreadyOnYouTube"/>).
+    /// A clip stuck uploading is passed over, so it can't hold up the clips behind it.
+    /// </summary>
+    public static Task<VideoSubmission?> NextToUploadAsync(BotDbContext db, ulong guildId) =>
+        db.VideoSubmissions.AsNoTracking()
+            .Where(v => v.GuildId == guildId && v.Status == VideoSubmissionStatus.Queued
+                     && (v.SlotUploadStartedUtc == null || v.YouTubeVideoId != null))
+            .OrderBy(v => v.QueuePosition)
+            .FirstOrDefaultAsync();
+
+    /// <summary>Clips locked for an upload that started before <paramref name="startedBeforeUtc"/> and never reached YouTube.</summary>
+    public static Task<List<VideoSubmission>> StuckUploadsAsync(BotDbContext db, ulong guildId, DateTime startedBeforeUtc) =>
+        db.VideoSubmissions.AsNoTracking()
+            .Where(v => v.GuildId == guildId && v.Status == VideoSubmissionStatus.Queued
+                     && v.SlotUploadStartedUtc < startedBeforeUtc && v.YouTubeVideoId == null)
+            .OrderBy(v => v.QueuePosition)
+            .ToListAsync();
+
+    /// <summary>
     /// Moves a queued, unlocked clip. It never goes above a locked clip: Top lands
     /// just below them. False when nothing moved (not queued, locked, or already as
     /// far as it can go).

@@ -31,6 +31,7 @@ internal static class VideoQueuePanel
     private const int MaxContentLength = 2000;
     private const int MaxOptions = 25;
     private const int MaxLabelLength = 100;
+    private const int MaxInputLabelLength = 45;
 
     /// <summary>The control actions, in button order.</summary>
     private static readonly string[] Actions = ["up", "down", "top", "now", "pull", "pullok"];
@@ -122,7 +123,8 @@ internal static class VideoQueuePanel
     /// </summary>
     public static (string Content, MessageComponent Components) BuildMediaPanel(
         IReadOnlyList<TimeOnly> times, bool inviteFound, string? problem,
-        string inviteLabel = "YouTube", string fallbackInviteUrl = "https://discord.gg/189th", bool livePing = false)
+        string inviteLabel = "YouTube", string fallbackInviteUrl = "https://discord.gg/189th", bool livePing = false,
+        string zoneName = "Eastern")
     {
         var schedule = string.Join(", ", times.Select(t => t.ToString("h:mm tt", CultureInfo.InvariantCulture)));
         var status = inviteFound
@@ -130,7 +132,7 @@ internal static class VideoQueuePanel
             : $"⚠️ No invite labelled \"{inviteLabel}\": descriptions use <{fallbackInviteUrl}>";
         var content = string.Join("\n",
             "## 🎬 Media Team",
-            $"**Schedule:** queued clips go up every day at **{schedule}** Eastern. " +
+            $"**Schedule:** queued clips go up every day at **{schedule}** {zoneName}. " +
             "Change it with **Edit schedule** below or `/youtube schedule`.",
             "",
             "**Upload buttons** appear under clips forwarded to the upload channel and under clips posted straight into it.",
@@ -155,16 +157,23 @@ internal static class VideoQueuePanel
     }
 
     /// <summary>
-    /// The private <c>/youtube schedule</c> reply: the times (Eastern), the next slots
+    /// The private <c>/youtube schedule</c> reply: the times (in <paramref name="zone"/>), the next slots
     /// and the Edit schedule button.
     /// </summary>
     public static (string Content, MessageComponent Components) BuildScheduleReply(
         IReadOnlyList<TimeOnly> times, IReadOnlyList<DateTime> nextSlots, TimeZoneInfo zone)
     {
         var schedule = string.Join(", ", times.Select(t => t.ToString("h:mm tt", CultureInfo.InvariantCulture)));
-        var content = $"**Schedule:** queued clips go up every day at **{schedule}** Eastern.\n" +
+        var content = $"**Schedule:** queued clips go up every day at **{schedule}** {UploadSchedule.ZoneName(zone)}.\n" +
             $"**Next slots:** {string.Join(", ", nextSlots.Select(s => UploadSchedule.FormatSlot(s, zone)))}";
         return (content, EditScheduleButton());
+    }
+
+    /// <summary>The schedule form's field label, naming the zone when it fits Discord's 45 characters.</summary>
+    public static string ScheduleInputLabel(string zoneName)
+    {
+        var label = $"Times ({zoneName}), comma-separated";
+        return label.Length <= MaxInputLabelLength ? label : "Times, comma-separated";
     }
 
     private static MessageComponent EditScheduleButton() => new ComponentBuilder()

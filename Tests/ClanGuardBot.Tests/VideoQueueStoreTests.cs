@@ -331,4 +331,51 @@ public class VideoQueueStoreTests
         Assert.Equal(0, VideoQueueStore.SlotIndex(queue, 2));
         Assert.Equal(2, VideoQueueStore.SlotIndex(queue, 4));
     }
+
+    [Fact]
+    public async Task Next_to_upload_skips_a_clip_uploading_now()
+    {
+        using var test = await QueuedAsync(3);
+        await using var db = test.NewContext();
+        await VideoQueueStore.TryLockAsync(db, 1, Now);
+
+        Assert.Equal(1, (await VideoQueueStore.HeadAsync(db, 1))!.Id);
+        Assert.Equal(2, (await VideoQueueStore.NextToUploadAsync(db, 1))!.Id);
+    }
+
+    [Fact]
+    public async Task Next_to_upload_includes_a_locked_clip_already_on_youtube()
+    {
+        using var test = await QueuedAsync(2);
+        await using var db = test.NewContext();
+        await VideoQueueStore.TryLockAsync(db, 1, Now);
+        await VideoQueueStore.RecordYouTubeIdAsync(db, 1, "yt1");
+
+        Assert.Equal(1, (await VideoQueueStore.NextToUploadAsync(db, 1))!.Id);
+    }
+
+    [Fact]
+    public async Task Next_to_upload_is_null_when_every_clip_is_uploading()
+    {
+        using var test = await QueuedAsync(1);
+        await using var db = test.NewContext();
+        await VideoQueueStore.TryLockAsync(db, 1, Now);
+
+        Assert.Null(await VideoQueueStore.NextToUploadAsync(db, 1));
+    }
+
+    [Fact]
+    public async Task Stuck_uploads_are_locks_older_than_the_cutoff_and_not_on_youtube()
+    {
+        using var test = await QueuedAsync(4);
+        await using var db = test.NewContext();
+        await VideoQueueStore.TryLockAsync(db, 1, Now.AddHours(-2));
+        await VideoQueueStore.TryLockAsync(db, 2, Now);
+        await VideoQueueStore.TryLockAsync(db, 3, Now.AddHours(-2));
+        await VideoQueueStore.RecordYouTubeIdAsync(db, 3, "yt3");
+
+        var stuck = await VideoQueueStore.StuckUploadsAsync(db, 1, Now.AddHours(-1));
+
+        Assert.Equal(new[] { 1 }, stuck.Select(v => v.Id));
+    }
 }

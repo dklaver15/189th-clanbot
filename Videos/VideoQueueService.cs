@@ -13,7 +13,9 @@ namespace ClanGuardBot.Services;
 
 /// <summary>
 /// Decides WHEN queued clips go up; <see cref="VideoRepostHandler.PublishQueuedAsync"/> does the work.
-/// At each upload slot the head of the queue is published. After downtime exactly one catch-up
+/// At each upload slot the first clip not already uploading is published (see
+/// <see cref="VideoQueueStore.NextToUploadAsync"/>), and a clip stuck uploading for over an hour
+/// is reported in the queue channel. After downtime exactly one catch-up
 /// runs for the latest missed slot, never one per missed slot. A head that fails is retried 10
 /// and 20 minutes later, then reported in the queue channel and left first in line for the next
 /// slot. A clip already on YouTube is only completed, and the next clip then takes the slot, so a
@@ -21,7 +23,7 @@ namespace ClanGuardBot.Services;
 /// </summary>
 public sealed class VideoQueueService : BackgroundService
 {
-    /// <summary>How long the loop sleeps at most, so schedule edits are picked up.</summary>
+    /// <summary>How long the loop sleeps at most. A schedule edit wakes it at once (<see cref="VideoRepostHandler.ScheduleEdited"/>).</summary>
     internal static readonly TimeSpan MaxSleep = TimeSpan.FromMinutes(5);
 
     /// <summary>Waits before the second and third try for a head that is still queued.</summary>
@@ -29,6 +31,9 @@ public sealed class VideoQueueService : BackgroundService
 
     /// <summary>How soon the loop looks again while Discord isn't ready yet.</summary>
     internal static readonly TimeSpan ReadyPoll = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long an upload may hold its lock before the slot reports it as stuck.</summary>
+    internal static readonly TimeSpan StuckAfter = TimeSpan.FromHours(1);
 
     /// <summary>The most clips looked at in one slot (completions of clips already on YouTube, then one upload).</summary>
     internal const int MaxHeadsPerSlot = 10;
@@ -100,6 +105,14 @@ public sealed class VideoQueueService : BackgroundService
         return $"⚠️ Couldn't upload \"{name}\" at its slot: {reason}. It stays first in the queue and tries again at the next slot.";
     }
 
+    /// <summary>The notice for a clip whose upload has held its lock since <paramref name="sinceUtc"/>.</summary>
+    internal static string StuckNotice(string? title, DateTime sinceUtc, TimeZoneInfo zone)
+    {
+        var name = string.IsNullOrWhiteSpace(title) ? "a queued clip" : title.Trim();
+        return $"⚠️ \"{name}\" has been stuck uploading since {UploadSchedule.FormatSlot(sinceUtc, zone)}, " +
+            "so the queue goes on without it. Restarting the bot frees it to try again.";
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
@@ -163,13 +176,14 @@ public sealed class VideoQueueService : BackgroundService
         }
 
         var next = UploadSchedule.SlotsAfter(now, times, zone).First();
-        await Task.Delay(SleepUntil(now, next), ct);
+        await _handler.ScheduleEdited.WaitAsync(SleepUntil(now, next), ct);
         return true;
     }
 
     private async Task RunSlotAsync(ulong guildId, DateTime slot, CancellationToken ct)
     {
         _logger.LogInformation("Video queue slot {Slot:u} is due", slot);
+        await ReportStuckUploadsAsync(guildId);
         for (var looked = 0; looked < MaxHeadsPerSlot; looked++)
         {
             var head = await ReadHeadAsync(guildId);
@@ -218,12 +232,6 @@ public sealed class VideoQueueService : BackgroundService
     {
         try
         {
-            if (_client.GetChannel(_config.VideoQueueChannelId) is not IMessageChannel channel)
-            {
-                _logger.LogWarning("The video queue channel {ChannelId} wasn't found, so the failed upload of queued video {RowId} wasn't reported",
-                    _config.VideoQueueChannelId, row.Id);
-                return;
-            }
             // Fresh state: it may have started uploading (a Publish now) since the last try.
             if (await LoadRowAsync(row.Id) is not { Status: VideoSubmissionStatus.Queued } current) return;
             if (current.SlotUploadStartedUtc != null && !VideoQueueStore.AlreadyOnYouTube(current)) return;
@@ -231,7 +239,7 @@ public sealed class VideoQueueService : BackgroundService
             var text = VideoQueueStore.AlreadyOnYouTube(current)
                 ? $"⚠️ \"{(string.IsNullOrWhiteSpace(current.Title) ? "A queued clip" : current.Title.Trim())}\" is on YouTube but couldn't be marked done. It will be finished on the next slot or restart."
                 : FailureNotice(current.Title, current.LastError);
-            await channel.SendMessageAsync(text, allowedMentions: AllowedMentions.None);
+            await _handler.PostQueueNoticeAsync(text);
         }
         catch (Exception ex)
         {
@@ -239,10 +247,34 @@ public sealed class VideoQueueService : BackgroundService
         }
     }
 
+    /// <summary>Posts a notice for each clip stuck uploading (see <see cref="StuckAfter"/>), once per slot. Never throws.</summary>
+    private async Task ReportStuckUploadsAsync(ulong guildId)
+    {
+        try
+        {
+            List<VideoSubmission> stuck;
+            using (var scope = _services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
+                stuck = await VideoQueueStore.StuckUploadsAsync(db, guildId, DateTime.UtcNow - StuckAfter);
+            }
+            foreach (var row in stuck)
+            {
+                _logger.LogWarning("Queued video {RowId} has been locked for its upload since {Since:u}", row.Id, row.SlotUploadStartedUtc);
+                await _handler.PostQueueNoticeAsync(StuckNotice(row.Title, row.SlotUploadStartedUtc!.Value, _handler.ScheduleZone));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Couldn't check the video queue for stuck uploads");
+        }
+    }
+
+    /// <summary>The clip the slot takes next (<see cref="VideoQueueStore.NextToUploadAsync"/>).</summary>
     private async Task<VideoSubmission?> ReadHeadAsync(ulong guildId)
     {
         using var scope = _services.CreateScope();
-        return await VideoQueueStore.HeadAsync(scope.ServiceProvider.GetRequiredService<BotDbContext>(), guildId);
+        return await VideoQueueStore.NextToUploadAsync(scope.ServiceProvider.GetRequiredService<BotDbContext>(), guildId);
     }
 
     private async Task<VideoSubmission?> LoadRowAsync(int rowId)

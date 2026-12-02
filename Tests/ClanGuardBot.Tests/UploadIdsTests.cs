@@ -55,12 +55,12 @@ public class UploadIdsTests
     [Fact]
     public void The_publish_choice_offers_both_buttons_when_the_queue_has_room()
     {
-        var (text, components) = VideoRepostHandler.PublishChoice(12, "Thu Nov 19, 11:00 AM ET");
+        var (text, components) = VideoRepostHandler.PublishChoice(12, "Thu Nov 19, 11:00 AM Eastern");
 
         Assert.Equal("Publish it on YouTube now, or add it to the upload queue?", text);
         var buttons = components.Components.OfType<ActionRowComponent>().SelectMany(r => r.Components).OfType<ButtonComponent>().ToList();
         Assert.Equal(new[] { "vidupq:12:now", "vidupq:12:queue" }, buttons.Select(b => b.CustomId));
-        Assert.Equal("Add to queue (next slot Thu Nov 19, 11:00 AM ET)", buttons[1].Label);
+        Assert.Equal("Add to queue (next slot Thu Nov 19, 11:00 AM Eastern)", buttons[1].Label);
     }
 
     [Fact]

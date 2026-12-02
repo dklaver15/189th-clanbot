@@ -73,4 +73,13 @@ public class VideoQueueServiceTests
             VideoQueueService.FailureNotice("Clip", "quota used."));
         Assert.Contains("the upload didn't go through", VideoQueueService.FailureNotice(null, " "));
     }
+
+    [Fact]
+    public void Stuck_notice_names_the_clip_and_when_it_started()
+    {
+        var text = VideoQueueService.StuckNotice("Big play", Utc(19, 16, 0), Zone);
+        Assert.Contains("\"Big play\"", text);
+        Assert.Contains("since Thu Nov 19, 11:00 AM Eastern", text);
+        Assert.Contains("Restarting the bot", text);
+    }
 }
