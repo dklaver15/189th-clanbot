@@ -587,6 +587,15 @@ try
     builder.Services.AddSingleton<FinalsCommandHandler>();
     builder.Services.AddHostedService<FinalsLeaderboardService>();
 
+    // ── WARDOGS gold price ───────────────────────────────────────────
+    // WardogsGoldService is the wardogserverlist.com /api/gold-bars client (one
+    // shared cache); WardogsGoldCommandHandler owns /wardogs-gold (Register()
+    // called from DiscordBotService); WardogsGoldAnnouncer posts when the day's
+    // price drops. Idle until BotConfig.WardogsGoldApiKey is set.
+    builder.Services.AddSingleton<WardogsGoldService>();
+    builder.Services.AddSingleton<WardogsGoldCommandHandler>();
+    builder.Services.AddHostedService<WardogsGoldAnnouncer>();
+
     // ── Sleeper fantasy football ─────────────────────────────────────
     // SleeperApiService is the keyless Sleeper client (one cache shared by every
     // surface); SleeperLinkService holds the Discord/Sleeper mapping in memory;

@@ -27,6 +27,7 @@ Built with C# on .NET 10 ([Discord.Net](https://github.com/discord-net/Discord.N
 - XP seasons: XP from events, meetings, voice and chat, with daily caps that reset at Central midnight, a leaderboard and level-up DMs.
 - `/poll` (native or anonymous), Question and Joke of the Day, scheduled reminders, UFC schedules and results, a Sleeper fantasy football league, and THE FINALS leaderboard lookups.
 - Gamertag roster in Google Sheets (`/gamertags`, `/lookup`).
+- WARDOGS gold price: `/wardogs-gold` shows the cash price of one gold bar, how it moved over the last day, week and 30 days, and the last 7 days. Each day the game sets a new price at 00:00 UTC; when it's lower than the day before, the bot announces it in `WardogsGoldChannelId`. Prices come from the [WARDOGS Server List](https://wardogserverlist.com) API (CC BY 4.0, credited in every embed), which reads them from the game's backend.
 - Ranked REDSEC wins: HQ records each squad win with its season, date, the 3 or 4 clan members on the squad and, optionally, each player's engagements (kills + assists) (`/redsec-add-win`, `/redsec-remove-win`, `/redsec-set-engagements`). `/redsec-wins` posts a season card ranking members by wins, then engagements, plus the most recent wins.
 - Clips posted in the clip channels stay where they are and are forwarded to a private upload channel (`VideoUploadChannelId`). There the Media Team sends each clip to YouTube with one "Upload" button: as a normal video (upscaled to 1440p first) or as a 9:16 YouTube Short (choose a framing), with its own start time, end time and title.
 
@@ -53,7 +54,7 @@ Built with C# on .NET 10 ([Discord.Net](https://github.com/discord-net/Discord.N
 
 | Access | Commands |
 |---|---|
-| Everyone | `/awol-status` `/calendar` `/command-catalog` `/gamertags` `/lookup` `/my-invites` `/invite` (list and stats) `/promo-eligibility` `/timezone` `/xp` `/xp-leaderboard` `/xp-season` `/xp-dms` `/redsec-wins` `/finals-rank` `/finals-club` `/sleeper-standings` `/sleeper-matchups` `/sleeper-link` `/ufc-schedule` `/ufc-results` `/satisfactory-status` `/satisfactory-mods` `/satisfactory-report` `/satisfactory-playtime` `/satisfactory-leaderboard` `/satisfactory-graph` `/satisfactory-production` `/satisfactory-trains` `/satisfactory-map` `/satisfactory-link` `/valheim-status` `/valheim-playtime` `/valheim-leaderboard` `/valheim-link` |
+| Everyone | `/awol-status` `/calendar` `/command-catalog` `/gamertags` `/lookup` `/my-invites` `/invite` (list and stats) `/promo-eligibility` `/timezone` `/xp` `/xp-leaderboard` `/xp-season` `/xp-dms` `/redsec-wins` `/finals-rank` `/finals-club` `/sleeper-standings` `/sleeper-matchups` `/sleeper-link` `/ufc-schedule` `/ufc-results` `/wardogs-gold` `/satisfactory-status` `/satisfactory-mods` `/satisfactory-report` `/satisfactory-playtime` `/satisfactory-leaderboard` `/satisfactory-graph` `/satisfactory-production` `/satisfactory-trains` `/satisfactory-map` `/satisfactory-link` `/valheim-status` `/valheim-playtime` `/valheim-leaderboard` `/valheim-link` |
 | SGT+ | `/poll` `/qotd` `/jotd` |
 | 2ndLT+ | `/event` (create; members can also edit their own events), `/reminder`, `/invite` management |
 | CPT+ | `/comp-event` `/say` `/add-event-credit` `/remove-event-credit` `/fix-rank-date` |
@@ -98,6 +99,7 @@ Secrets are never committed. `docker-compose.yml` reads them from the environmen
 | `SATISFACTORY_ADMIN_PASSWORD` or `SATISFACTORY_API_TOKEN`, `FRM_AUTH_TOKEN` | Satisfactory server API and the FRM mod |
 | `RECORDER_BOT_TOKEN`, `RECORDER_SHARED_SECRET`, `TRANSCRIBER_SHARED_SECRET` | Meeting recorder and transcriber sidecars |
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` | Clip uploads to YouTube |
+| `WARDOGS_SERVERLIST_API_KEY` | WARDOGS gold price (a server key from [wardogserverlist.com](https://wardogserverlist.com/account#api-keys)) |
 
 Google access uses a service account. The deploy writes its key to `google-credentials.json`, which is mounted into the container read-only.
 

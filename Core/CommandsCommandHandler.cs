@@ -793,6 +793,8 @@ public class CommandsCommandHandler
                 "Everyone", everyone),
             new("ufc-results", "Show results from the latest UFC event",
                 "Everyone", everyone),
+            new("wardogs-gold", "Show today's WARDOGS gold bar price and how it has moved",
+                "Everyone", everyone),
             // list/stats are open to everyone; create needs Create Invite, and
             // assign/info/edit-notes/revoke need InviteManagementMinRank.
             // SyncWithHandlers: InviteCommandHandler.HasInvitePermission
