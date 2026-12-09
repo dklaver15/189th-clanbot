@@ -1898,6 +1898,30 @@ public class BotConfig
     /// </summary>
     public string UfcDefaultImageUrl { get; set; } = string.Empty;
 
+    // ─── WARDOGS gold price ──────────────────────────────────────────
+    /// <summary>
+    /// Master switch for the daily gold price drop announcement
+    /// (<see cref="Services.WardogsGoldAnnouncer"/>). <c>/wardogs-gold</c> works
+    /// whenever <see cref="WardogsGoldApiKey"/> is set, regardless of this flag.
+    /// Default false so nothing posts until a channel is configured.
+    /// </summary>
+    public bool WardogsGoldEnabled { get; set; } = false;
+
+    /// <summary>
+    /// Channel where the bot announces that the day's gold price went down.
+    /// Must be set (non-zero) and <see cref="WardogsGoldEnabled"/> true.
+    /// </summary>
+    public ulong WardogsGoldChannelId { get; set; } = default;
+
+    /// <summary>
+    /// Server API key for wardogserverlist.com (made at
+    /// https://wardogserverlist.com/account#api-keys; a server key, not a
+    /// browser key). Secret: set via the <c>WARDOGS_SERVERLIST_API_KEY</c>
+    /// environment variable, never in appsettings.json. Empty disables the
+    /// whole gold price feature.
+    /// </summary>
+    public string WardogsGoldApiKey { get; set; } = string.Empty;
+
     // ─── Satisfactory server ─────────────────────────────────────────
 
     /// <summary>

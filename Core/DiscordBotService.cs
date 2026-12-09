@@ -60,6 +60,7 @@ public class DiscordBotService : IHostedService
     private readonly PollGatewayVoteHandler _pollGatewayVoteHandler;
     private readonly UfcCommandHandler _ufcCommandHandler;
     private readonly FinalsCommandHandler _finalsCommandHandler;
+    private readonly WardogsGoldCommandHandler _wardogsGoldCommandHandler;
     private readonly SleeperCommandHandler _sleeperCommandHandler;
     private readonly XpCommandHandler _xpCommandHandler;
     private readonly RedsecCommandHandler _redsecCommandHandler;
@@ -152,6 +153,7 @@ public class DiscordBotService : IHostedService
         PollGatewayVoteHandler pollGatewayVoteHandler,
         UfcCommandHandler ufcCommandHandler,
         FinalsCommandHandler finalsCommandHandler,
+        WardogsGoldCommandHandler wardogsGoldCommandHandler,
         SleeperCommandHandler sleeperCommandHandler,
         XpCommandHandler xpCommandHandler,
         RedsecCommandHandler redsecCommandHandler,
@@ -236,6 +238,7 @@ public class DiscordBotService : IHostedService
         _pollGatewayVoteHandler      = pollGatewayVoteHandler;
         _ufcCommandHandler           = ufcCommandHandler;
         _finalsCommandHandler        = finalsCommandHandler;
+        _wardogsGoldCommandHandler   = wardogsGoldCommandHandler;
         _sleeperCommandHandler       = sleeperCommandHandler;
         _xpCommandHandler            = xpCommandHandler;
         _redsecCommandHandler        = redsecCommandHandler;
@@ -326,6 +329,7 @@ public class DiscordBotService : IHostedService
         _pollGatewayVoteHandler.Register(_client);
         _ufcCommandHandler.Register(_client);
         _finalsCommandHandler.Register(_client);
+        _wardogsGoldCommandHandler.Register(_client);
         _sleeperCommandHandler.Register(_client);
         _xpCommandHandler.Register(_client);
         _redsecCommandHandler.Register(_client);
@@ -549,6 +553,12 @@ public class DiscordBotService : IHostedService
                 // public reply; gated by BotConfig.FinalsEnabled. Same handler as
                 // /finals-rank. NOTE: keep CommandsCommandHandler.BuildCatalog in sync.
                 FinalsCommandHandler.BuildClubCommand(),
+
+                // /wardogs-gold — today's WARDOGS gold bar price, its recent moves
+                // and the last week. Open to all members; public reply. Needs
+                // BotConfig.WardogsGoldApiKey. NOTE: keep CommandsCommandHandler.BuildCatalog
+                // in sync.
+                WardogsGoldCommandHandler.BuildCommand(),
 
                 // /sleeper-*: the clan's Sleeper fantasy football league. Open to
                 // all members; public replies for the two read commands, ephemeral
