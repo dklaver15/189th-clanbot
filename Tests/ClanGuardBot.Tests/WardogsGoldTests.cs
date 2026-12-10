@@ -127,9 +127,8 @@ public class WardogsGoldTests
     {
         var embed = WardogsGoldEmbeds.BuildDrop(Sample());
 
-        Assert.Contains("**$271,940**", embed.Description);
-        Assert.Contains("$7,668 (−2.7%)", embed.Description);
-        Assert.Contains("from $279,608 yesterday", embed.Description);
+        Assert.StartsWith("**Dec 9 price: $271,940** cash for one gold bar", embed.Description);
+        Assert.Contains("down **$7,668 (−2.7%)** from Dec 8's $279,608.", embed.Description);
         Assert.Contains(WardogsGoldService.Credit, embed.Description);
         Assert.DoesNotContain("lowest price", embed.Description); // Dec 7 was lower
     }
@@ -147,7 +146,8 @@ public class WardogsGoldTests
     {
         var embed = WardogsGoldEmbeds.BuildPrice(Sample(), Dec9);
 
-        Assert.Contains("**$271,940** cash today", embed.Description);
+        Assert.StartsWith("**Dec 9 price: $271,940** cash for one gold bar.", embed.Description);
+        Assert.DoesNotContain("isn't out yet", embed.Description);
         Assert.Contains(WardogsGoldService.Credit, embed.Description);
 
         var week = embed.Fields.Single(f => f.Name == "Last 7 days").Value.Split('\n');
@@ -162,7 +162,59 @@ public class WardogsGoldTests
     {
         var embed = WardogsGoldEmbeds.BuildPrice(Sample(), Dec9.AddDays(1));
 
-        Assert.Contains("cost **$271,940** cash on Dec 9", embed.Description);
-        Assert.Contains("isn't out yet", embed.Description);
+        Assert.StartsWith("**Dec 9 price: $271,940** cash for one gold bar.", embed.Description);
+        Assert.Contains("Dec 10's price isn't out yet", embed.Description);
+    }
+}
+
+public class WardogsGoldChartTests
+{
+    private static GoldSnapshot Snapshot(params long[] prices)
+    {
+        var first = new DateOnly(2026, 12, 10).AddDays(-(prices.Length - 1));
+        return new GoldSnapshot(prices.Select((p, i) => new GoldDay(first.AddDays(i), p)).ToList(), DateTime.UtcNow);
+    }
+
+    [Theory]
+    [InlineData(1_312_000, 250_000, 1_500_000)]
+    [InlineData(399_000, 100_000, 400_000)]
+    [InlineData(271_940, 50_000, 300_000)]
+    public void Axis_uses_round_steps_that_reach_the_highest_price(long highest, long step, long max)
+    {
+        Assert.Equal((step, max), WardogsGoldChartRenderer.Scale(highest));
+    }
+
+    [Theory]
+    [InlineData(0, "$0")]
+    [InlineData(250_000, "$250k")]
+    [InlineData(1_250_000, "$1.25M")]
+    [InlineData(1_500_000, "$1.5M")]
+    public void Axis_labels_are_short(long value, string label)
+    {
+        Assert.Equal(label, WardogsGoldChartRenderer.AxisLabel(value));
+    }
+
+    [Fact]
+    public void Renders_a_png_for_a_month_or_a_single_day()
+    {
+        byte[] pngSignature = { 0x89, 0x50, 0x4E, 0x47 };
+
+        var month = WardogsGoldChartRenderer.Render(Snapshot(
+            Enumerable.Range(0, 40).Select(i => 250_000L + i * 17_000 % 300_000).ToArray()));
+        var single = WardogsGoldChartRenderer.Render(Snapshot(271_940));
+
+        Assert.Equal(pngSignature, month[..4]);
+        Assert.Equal(pngSignature, single[..4]);
+    }
+
+    [Fact]
+    public void Embeds_point_at_the_chart_only_when_it_is_attached()
+    {
+        var s = Snapshot(279_608, 271_940);
+        var url = "attachment://" + WardogsGoldChartRenderer.FileName;
+
+        Assert.Equal(url, WardogsGoldEmbeds.BuildDrop(s, withChart: true).Image?.Url);
+        Assert.Equal(url, WardogsGoldEmbeds.BuildPrice(s, new DateOnly(2026, 12, 10), withChart: true).Image?.Url);
+        Assert.Null(WardogsGoldEmbeds.BuildDrop(s).Image);
     }
 }

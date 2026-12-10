@@ -59,7 +59,17 @@ public sealed class WardogsGoldCommandHandler
             }
 
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            await command.FollowupAsync(embed: WardogsGoldEmbeds.BuildPrice(snapshot, today));
+            var chart = WardogsGoldChartRenderer.TryRender(snapshot, _logger);
+            if (chart is null)
+            {
+                await command.FollowupAsync(embed: WardogsGoldEmbeds.BuildPrice(snapshot, today));
+            }
+            else
+            {
+                using var png = new MemoryStream(chart);
+                await command.FollowupWithFileAsync(png, WardogsGoldChartRenderer.FileName,
+                    embed: WardogsGoldEmbeds.BuildPrice(snapshot, today, withChart: true));
+            }
         }
         catch (Exception ex)
         {

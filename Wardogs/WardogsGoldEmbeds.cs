@@ -13,19 +13,21 @@ public static class WardogsGoldEmbeds
     private static readonly Color Gold = new(0xD4AF37);
     private const string Footer = "WARDOGS sets a new gold price every day at 00:00 UTC";
 
-    /// <summary>The "gold price went down today" announcement.</summary>
-    public static Embed BuildDrop(GoldSnapshot s)
+    /// <summary>
+    /// The "gold price went down today" announcement. With <paramref name="withChart"/>,
+    /// the embed shows <see cref="WardogsGoldChartRenderer.FileName"/>, which the
+    /// caller must send as an attachment with it.
+    /// </summary>
+    public static Embed BuildDrop(GoldSnapshot s, bool withChart = false)
     {
         var change = WardogsGold.DayChange(s)!;
         var latest = s.Latest;
-        var since = change.From.Day == latest.Day.AddDays(-1)
-            ? "yesterday"
-            : WardogsGold.ShortDate(change.From.Day);
 
         var sb = new StringBuilder()
-            .Append("One gold bar now costs **").Append(WardogsGold.Cash(latest.Price)).Append("** cash, down **")
+            .Append(PriceHeadline(latest)).Append(" cash for one gold bar, down **")
             .Append(WardogsGold.Cash(-change.Amount)).Append(" (").Append(WardogsGold.SignedPercent(change.Percent))
-            .Append(")** from ").Append(WardogsGold.Cash(change.From.Price)).Append(' ').Append(since).Append('.');
+            .Append(")** from ").Append(WardogsGold.ShortDate(change.From.Day)).Append("'s ")
+            .Append(WardogsGold.Cash(change.From.Price)).Append('.');
 
         var (low30, _) = WardogsGold.Range(s, 30);
         if (low30.Day == latest.Day && s.Days.Count > 1)
@@ -40,21 +42,22 @@ public static class WardogsGoldEmbeds
             .WithFooter(Footer);
 
         AddTrendFields(embed, s);
+        if (withChart) embed.WithImageUrl("attachment://" + WardogsGoldChartRenderer.FileName);
         return embed.Build();
     }
 
-    /// <summary>The <c>/wardogs-gold</c> card: today's price, recent moves and the last week.</summary>
-    public static Embed BuildPrice(GoldSnapshot s, DateOnly todayUtc)
+    /// <summary>
+    /// The <c>/wardogs-gold</c> card: today's price, recent moves and the last week.
+    /// <paramref name="withChart"/> works as in <see cref="BuildDrop"/>.
+    /// </summary>
+    public static Embed BuildPrice(GoldSnapshot s, DateOnly todayUtc, bool withChart = false)
     {
         var latest = s.Latest;
-        var sb = new StringBuilder();
+        var sb = new StringBuilder().Append(PriceHeadline(latest)).Append(" cash for one gold bar.");
 
-        if (latest.Day == todayUtc)
-            sb.Append("One gold bar costs **").Append(WardogsGold.Cash(latest.Price)).Append("** cash today.");
-        else
-            sb.Append("One gold bar cost **").Append(WardogsGold.Cash(latest.Price)).Append("** cash on ")
-              .Append(WardogsGold.ShortDate(latest.Day))
-              .Append(". Today's price isn't out yet; it usually shows up a few minutes after 00:00 UTC.");
+        if (latest.Day < todayUtc)
+            sb.Append(' ').Append(WardogsGold.ShortDate(todayUtc))
+              .Append("'s price isn't out yet; it usually shows up a few minutes after 00:00 UTC.");
 
         var checkedUnix = new DateTimeOffset(DateTime.SpecifyKind(s.CheckedAtUtc, DateTimeKind.Utc)).ToUnixTimeSeconds();
         sb.Append("\n-# Checked <t:").Append(checkedUnix).Append(":R>");
@@ -75,8 +78,17 @@ public static class WardogsGoldEmbeds
         if (week.Count > 1)
             embed.AddField("Last " + week.Count + " days", FormatHistory(s, week));
 
+        if (withChart) embed.WithImageUrl("attachment://" + WardogsGoldChartRenderer.FileName);
         return embed.Build();
     }
+
+    /// <summary>
+    /// "**Dec 9 price: $271,940**". The date is the game's price day (UTC), which
+    /// starts in the US evening, so a price posted around then is clear about
+    /// which day it belongs to.
+    /// </summary>
+    private static string PriceHeadline(GoldDay day) =>
+        $"**{WardogsGold.ShortDate(day.Day)} price: {WardogsGold.Cash(day.Price)}**";
 
     private static void AddTrendFields(EmbedBuilder embed, GoldSnapshot s)
     {

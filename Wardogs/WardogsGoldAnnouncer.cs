@@ -126,7 +126,17 @@ public sealed class WardogsGoldAnnouncer : BackgroundService
                     return FastPoll;
                 }
 
-                await channel.SendMessageAsync(embed: WardogsGoldEmbeds.BuildDrop(snapshot));
+                var chart = WardogsGoldChartRenderer.TryRender(snapshot, _logger);
+                if (chart is null)
+                {
+                    await channel.SendMessageAsync(embed: WardogsGoldEmbeds.BuildDrop(snapshot));
+                }
+                else
+                {
+                    using var png = new MemoryStream(chart);
+                    await channel.SendFileAsync(png, WardogsGoldChartRenderer.FileName,
+                        embed: WardogsGoldEmbeds.BuildDrop(snapshot, withChart: true));
+                }
                 _logger.LogInformation("Announced gold price drop to {Price} for {Day}",
                     snapshot.Latest.Price, snapshot.Latest.Day);
             }
