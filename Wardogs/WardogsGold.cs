@@ -25,6 +25,15 @@ public sealed record GoldChange(GoldDay From, GoldDay To)
     public double Percent => From.Price == 0 ? 0 : (double)Amount / From.Price * 100;
 }
 
+/// <summary>How today's gold price compares with the last few weeks.</summary>
+public enum GoldRating { Cheap, Normal, Expensive }
+
+/// <summary>
+/// A <see cref="GoldRating"/> and what it rests on: of the <see cref="Compared"/>
+/// days before the latest one in the window, how many cost more and how many less.
+/// </summary>
+public sealed record GoldValue(GoldRating Rating, int DaysHigher, int DaysLower, int Compared);
+
 /// <summary>
 /// Pure logic for the WARDOGS gold price feature: parsing the wardogserverlist.com
 /// <c>/api/gold-bars</c> answer, working out price moves, and deciding when a drop
@@ -111,6 +120,49 @@ public static class WardogsGold
         var high = window.MaxBy(d => d.Price)!;
         return (low, high);
     }
+
+    /// <summary>Days of history, latest included, that <see cref="Rate"/> compares against.</summary>
+    public const int RatingWindowDays = 28;
+
+    /// <summary>Fewest earlier days <see cref="Rate"/> needs before it rates a price.</summary>
+    public const int RatingMinDays = 13;
+
+    /// <summary>
+    /// Rates the latest price against the other days in the last
+    /// <see cref="RatingWindowDays"/>: cheap when at least two thirds of them cost
+    /// more, expensive when at least two thirds cost less, normal otherwise.
+    ///
+    /// Why a rank and not a forecast: the next day's move has proved unpredictable
+    /// (nothing tested beats "same as today"), but the price does drift back toward
+    /// its usual level over a week or two, so where today sits in the last four
+    /// weeks is the useful signal. A rank, unlike an average, isn't thrown by the
+    /// game's occasional overnight doubling. Null with too little history.
+    /// </summary>
+    public static GoldValue? Rate(GoldSnapshot s)
+    {
+        var latest = s.Latest;
+        var since = latest.Day.AddDays(-(RatingWindowDays - 1));
+        var others = s.Days.Where(d => d.Day >= since && d.Day < latest.Day).ToList();
+        if (others.Count < RatingMinDays) return null;
+
+        var higher = others.Count(d => d.Price > latest.Price);
+        var lower = others.Count(d => d.Price < latest.Price);
+        var rating = higher * 3 >= others.Count * 2 ? GoldRating.Cheap
+            : lower * 3 >= others.Count * 2 ? GoldRating.Expensive
+            : GoldRating.Normal;
+        return new GoldValue(rating, higher, lower, others.Count);
+    }
+
+    /// <summary>
+    /// "🟢 **Cheap**: lower than 22 of the 27 days before it", or the matching
+    /// expensive or normal line.
+    /// </summary>
+    public static string Describe(GoldValue v) => v.Rating switch
+    {
+        GoldRating.Cheap => $"🟢 **Cheap**: lower than {v.DaysHigher} of the {v.Compared} days before it",
+        GoldRating.Expensive => $"🔴 **Expensive**: higher than {v.DaysLower} of the {v.Compared} days before it",
+        _ => $"🟡 **Normal**: higher than {v.DaysLower} and lower than {v.DaysHigher} of the {v.Compared} days before it",
+    };
 
     /// <summary>
     /// Whether the announcer should look at the snapshot's latest day now: it is

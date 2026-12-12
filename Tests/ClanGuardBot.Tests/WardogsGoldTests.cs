@@ -86,6 +86,64 @@ public class WardogsGoldTests
     }
 
     [Fact]
+    public void A_price_below_most_of_the_last_weeks_is_cheap()
+    {
+        var v = WardogsGold.Rate(Sample())!; // only Dec 7 was lower
+
+        Assert.Equal(new GoldValue(GoldRating.Cheap, DaysHigher: 12, DaysLower: 1, Compared: 13), v);
+        Assert.Equal("🟢 **Cheap**: lower than 12 of the 13 days before it", WardogsGold.Describe(v));
+    }
+
+    [Fact]
+    public void A_price_above_most_of_the_last_weeks_is_expensive()
+    {
+        var s = WardogsGold.Parse(SampleJson(TwoWeeks.Append((12, 10, 400_000L)).ToArray()))!;
+        var v = WardogsGold.Rate(s)!;
+
+        Assert.Equal(GoldRating.Expensive, v.Rating);
+        Assert.Equal("🔴 **Expensive**: higher than 14 of the 14 days before it", WardogsGold.Describe(v));
+    }
+
+    [Fact]
+    public void Rating_looks_back_four_weeks_only()
+    {
+        // Real prices Nov 13 – Dec 12 2026. The window is Nov 15 – Dec 12, so the
+        // two older days don't count; the Season 3 spike in it keeps Dec 12 "normal".
+        long[] prices =
+        {
+            842_752, 896_944, 896_944, 1_079_574, 1_254_108, 948_265, 682_500, 621_425,
+            651_250, 651_250, 472_160, 383_870, 224_309, 290_032, 343_400, 320_050,
+            320_050, 361_656, 347_190, 398_574, 381_250, 351_900, 309_569, 309_569,
+            267_655, 279_608, 271_940, 304_978, 354_315, 394_128,
+        };
+        var first = new DateOnly(2026, 11, 13);
+        var s = new GoldSnapshot(prices.Select((p, i) => new GoldDay(first.AddDays(i), p)).ToList(), DateTime.UtcNow);
+        var v = WardogsGold.Rate(s)!;
+
+        Assert.Equal(new GoldValue(GoldRating.Normal, DaysHigher: 10, DaysLower: 17, Compared: 27), v);
+        Assert.Equal("🟡 **Normal**: higher than 17 and lower than 10 of the 27 days before it", WardogsGold.Describe(v));
+    }
+
+    [Fact]
+    public void Too_little_history_gets_no_rating()
+    {
+        var s = WardogsGold.Parse(SampleJson(TwoWeeks.Skip(2).ToArray()))!; // 11 earlier days
+
+        Assert.Null(WardogsGold.Rate(s));
+        Assert.DoesNotContain("**Cheap**", WardogsGoldEmbeds.BuildDrop(s).Description);
+        Assert.DoesNotContain("**Cheap**", WardogsGoldEmbeds.BuildPrice(s, Dec9).Description);
+    }
+
+    [Fact]
+    public void Both_embeds_carry_the_rating()
+    {
+        const string line = "\n🟢 **Cheap**: lower than 12 of the 13 days before it.";
+
+        Assert.Contains(line, WardogsGoldEmbeds.BuildDrop(Sample()).Description);
+        Assert.Contains(line, WardogsGoldEmbeds.BuildPrice(Sample(), Dec9).Description);
+    }
+
+    [Fact]
     public void A_lower_price_today_is_a_drop_to_announce()
     {
         var s = Sample();

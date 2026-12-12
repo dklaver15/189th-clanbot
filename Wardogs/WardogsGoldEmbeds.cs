@@ -29,6 +29,8 @@ public static class WardogsGoldEmbeds
             .Append(")** from ").Append(WardogsGold.ShortDate(change.From.Day)).Append("'s ")
             .Append(WardogsGold.Cash(change.From.Price)).Append('.');
 
+        AppendRating(sb, s);
+
         var (low30, _) = WardogsGold.Range(s, 30);
         if (low30.Day == latest.Day && s.Days.Count > 1)
             sb.Append("\n\n🏷️ That's the lowest price in the last 30 days.");
@@ -58,6 +60,8 @@ public static class WardogsGoldEmbeds
         if (latest.Day < todayUtc)
             sb.Append(' ').Append(WardogsGold.ShortDate(todayUtc))
               .Append("'s price isn't out yet; it usually shows up a few minutes after 00:00 UTC.");
+
+        AppendRating(sb, s);
 
         var checkedUnix = new DateTimeOffset(DateTime.SpecifyKind(s.CheckedAtUtc, DateTimeKind.Utc)).ToUnixTimeSeconds();
         sb.Append("\n-# Checked <t:").Append(checkedUnix).Append(":R>");
@@ -89,6 +93,16 @@ public static class WardogsGoldEmbeds
     /// </summary>
     private static string PriceHeadline(GoldDay day) =>
         $"**{WardogsGold.ShortDate(day.Day)} price: {WardogsGold.Cash(day.Price)}**";
+
+    /// <summary>
+    /// Adds the cheap / normal / expensive line (<see cref="WardogsGold.Rate"/>)
+    /// on a line of its own, when there is enough history to rate the price.
+    /// </summary>
+    private static void AppendRating(StringBuilder sb, GoldSnapshot s)
+    {
+        if (WardogsGold.Rate(s) is { } value)
+            sb.Append('\n').Append(WardogsGold.Describe(value)).Append('.');
+    }
 
     private static void AddTrendFields(EmbedBuilder embed, GoldSnapshot s)
     {
