@@ -195,11 +195,17 @@ public static class WardogsGold
         };
     }
 
-    /// <summary>"▼ $7,668 (−2.7%)", "▲ $8,000 (+3.0%)" or "No change".</summary>
+    /// <summary>Red up arrow, a 189th server emoji. Update if the emoji is ever re-uploaded.</summary>
+    public const string UpEmote = "<:gold_up:1582118808494276910>";
+
+    /// <summary>Green down arrow, a 189th server emoji. Update if the emoji is ever re-uploaded.</summary>
+    public const string DownEmote = "<:gold_down:1582118856141439066>";
+
+    /// <summary>"▼ $7,668 (−2.7%)", "▲ $8,000 (+3.0%)" or "No change", with the arrows as server emojis.</summary>
     public static string Move(GoldChange c) => c.Amount switch
     {
-        < 0 => $"▼ {Cash(-c.Amount)} ({SignedPercent(c.Percent)})",
-        > 0 => $"▲ {Cash(c.Amount)} ({SignedPercent(c.Percent)})",
+        < 0 => $"{DownEmote} {Cash(-c.Amount)} ({SignedPercent(c.Percent)})",
+        > 0 => $"{UpEmote} {Cash(c.Amount)} ({SignedPercent(c.Percent)})",
         _ => "No change",
     };
 

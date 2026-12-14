@@ -114,7 +114,7 @@ public static class WardogsGoldEmbeds
         embed.AddField("30-day high", $"{WardogsGold.Cash(high.Price)} ({WardogsGold.ShortDate(high.Day)})", inline: true);
     }
 
-    /// <summary>One line per day, newest first: "`Dec 9 ` $271,940  ▼ 2.7%".</summary>
+    /// <summary>One line per day, newest first: "`Dec 9 ` $271,940 ▼ 2.7%", with the arrows as server emojis.</summary>
     private static string FormatHistory(GoldSnapshot s, IReadOnlyList<GoldDay> newestFirst)
     {
         var index = s.Days.Select((d, i) => (d.Day, i)).ToDictionary(x => x.Day, x => x.i);
@@ -125,8 +125,8 @@ public static class WardogsGoldEmbeds
             var arrow = move switch
             {
                 null => "",
-                { Amount: < 0 } => " ▼ " + WardogsGold.SignedPercent(move.Percent).TrimStart('−'),
-                { Amount: > 0 } => " ▲ " + WardogsGold.SignedPercent(move.Percent).TrimStart('+'),
+                { Amount: < 0 } => " " + WardogsGold.DownEmote + " " + WardogsGold.SignedPercent(move.Percent).TrimStart('−'),
+                { Amount: > 0 } => " " + WardogsGold.UpEmote + " " + WardogsGold.SignedPercent(move.Percent).TrimStart('+'),
                 _ => " ±0%",
             };
             return $"`{WardogsGold.ShortDate(d.Day),-6}` {WardogsGold.Cash(d.Price)}{arrow}";

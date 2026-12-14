@@ -66,7 +66,7 @@ public class WardogsGoldTests
 
         Assert.Equal(-7_668, c.Amount);
         Assert.Equal("−2.7%", WardogsGold.SignedPercent(c.Percent));
-        Assert.Equal("▼ $7,668 (−2.7%)", WardogsGold.Move(c));
+        Assert.Equal($"{WardogsGold.DownEmote} $7,668 (−2.7%)", WardogsGold.Move(c));
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public class WardogsGoldTests
         Assert.False(WardogsGold.IsDrop(up));
         Assert.False(WardogsGold.IsDrop(same));
         Assert.False(WardogsGold.IsDrop(single));
-        Assert.Equal("▲ $11,953 (+4.5%)", WardogsGold.Move(WardogsGold.DayChange(up)!));
+        Assert.Equal($"{WardogsGold.UpEmote} $11,953 (+4.5%)", WardogsGold.Move(WardogsGold.DayChange(up)!));
         Assert.Equal("No change", WardogsGold.Move(WardogsGold.DayChange(same)!));
     }
 
@@ -210,8 +210,8 @@ public class WardogsGoldTests
 
         var week = embed.Fields.Single(f => f.Name == "Last 7 days").Value.Split('\n');
         Assert.Equal(7, week.Length);
-        Assert.Equal("`Dec 9 ` $271,940 ▼ 2.7%", week[0]);
-        Assert.Equal("`Dec 8 ` $279,608 ▲ 4.5%", week[1]);
+        Assert.Equal($"`Dec 9 ` $271,940 {WardogsGold.DownEmote} 2.7%", week[0]);
+        Assert.Equal($"`Dec 8 ` $279,608 {WardogsGold.UpEmote} 4.5%", week[1]);
         Assert.Equal("`Dec 6 ` $309,569 ±0%", week[3]);
     }
 
