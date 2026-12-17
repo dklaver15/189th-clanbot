@@ -691,7 +691,7 @@ public class CommandsCommandHandler
 
             // Officer tier
             new("awol-check", "Check another user's activity stats",
-                "Officer+", officer),
+                "2ndLT+", (u, c) => officer(u, c) || MinRank("2ndLT")(u, c)),   // SyncWithHandlers: SlashCommandHandler.AwolCheckMinRank
             new("late-check", "How often a member showed up late to their own events",
                 attendanceLbl, MinRank("MAJ")),   // SyncWithHandlers: LateCheckCommandHandler.MinRankFloor
             new("banhammer", "Repost the Ban Hammer counter embed if it gets deleted",

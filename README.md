@@ -56,11 +56,11 @@ Built with C# on .NET 10 ([Discord.Net](https://github.com/discord-net/Discord.N
 |---|---|
 | Everyone | `/awol-status` `/calendar` `/command-catalog` `/gamertags` `/lookup` `/my-invites` `/invite` (list and stats) `/promo-eligibility` `/timezone` `/xp` `/xp-leaderboard` `/xp-season` `/xp-dms` `/redsec-wins` `/finals-rank` `/finals-club` `/sleeper-standings` `/sleeper-matchups` `/sleeper-link` `/ufc-schedule` `/ufc-results` `/wardogs-gold` `/satisfactory-status` `/satisfactory-mods` `/satisfactory-report` `/satisfactory-playtime` `/satisfactory-leaderboard` `/satisfactory-graph` `/satisfactory-production` `/satisfactory-trains` `/satisfactory-map` `/satisfactory-link` `/valheim-status` `/valheim-playtime` `/valheim-leaderboard` `/valheim-link` |
 | SGT+ | `/poll` `/qotd` `/jotd` |
-| 2ndLT+ | `/event` (create; members can also edit their own events), `/reminder`, `/invite` management |
+| 2ndLT+ | `/event` (create; members can also edit their own events), `/reminder`, `/invite` management, `/awol-check` |
 | CPT+ | `/comp-event` `/say` `/add-event-credit` `/remove-event-credit` `/fix-rank-date` |
 | MAJ+ | `/promote` `/demote` `/seed-promotion-credit` `/kick-awols` `/clear-awol-list` `/attendance` `/late-check` `/leads` `/usage-stats` |
 | BG+ | `/security-audit` `/webhook-audit` `/briefing-now` |
-| Officer+ | `/awol-check` `/clear-awol` `/banhammer` `/health` `/roster-export` `/setnick` `/squads` `/timeline` |
+| Officer+ | `/clear-awol` `/banhammer` `/health` `/roster-export` `/setnick` `/squads` `/timeline` |
 | HQ | `/xp-adjust` `/redsec-add-win` `/redsec-remove-win` `/redsec-set-engagements` `/ticket-panel` `/setup-gamertags` `/gamertag-backfill-ids` `/setup-officer-app` |
 | Administrator | `/purge-user` `/allow-new-account` `/bot-fix-channel-perms` |
 

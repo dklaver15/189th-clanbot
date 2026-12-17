@@ -449,7 +449,7 @@ public class DiscordBotService : IHostedService
 
                 new SlashCommandBuilder()
                     .WithName("awol-check")
-                    .WithDescription("Check another user's activity stats (Officer+ only)")
+                    .WithDescription("Check another user's activity stats (2ndLT+ only)")
                     .AddOption("user", ApplicationCommandOptionType.User,
                         "The user to check", isRequired: true)
                     .Build(),

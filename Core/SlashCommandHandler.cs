@@ -17,6 +17,8 @@ namespace ClanGuardBot.Handlers;
 /// </summary>
 public class SlashCommandHandler
 {
+    private const string AwolCheckMinRank = "2ndLT";
+
     private readonly IServiceProvider _services;
     private readonly ILogger<SlashCommandHandler> _logger;
     private readonly BotConfig _config;
@@ -127,9 +129,11 @@ public class SlashCommandHandler
         if (command.GuildId is null) return;
 
         var caller = command.User as SocketGuildUser;
-        if (caller is null || !HasElevatedPermissions(caller))
+        if (caller is null || !(HasElevatedPermissions(caller) || HasMinRank(caller, AwolCheckMinRank)))
         {
-            await command.FollowupAsync("You don't have permission to use this command.", ephemeral: true);
+            await command.FollowupAsync(
+                $"You don't have permission to use this command (requires {AwolCheckMinRank}+).",
+                ephemeral: true);
             return;
         }
 
@@ -328,5 +332,16 @@ public class SlashCommandHandler
 
         var officerRoles = _config.GetOfficerRolesList();
         return user.Roles.Any(r => officerRoles.Contains(r.Name, StringComparer.OrdinalIgnoreCase));
+    }
+
+    // SyncWithHandlers: CommandsCommandHandler.MinRank
+    private bool HasMinRank(SocketGuildUser user, string minRank)
+    {
+        var rankRoles = _config.GetRankRolesList();
+        var minIndex = rankRoles.FindIndex(r => r.Equals(minRank, StringComparison.OrdinalIgnoreCase));
+        if (minIndex < 0) return false;
+
+        return user.Roles.Any(role =>
+            rankRoles.FindIndex(r => r.Equals(role.Name, StringComparison.OrdinalIgnoreCase)) >= minIndex);
     }
 }
