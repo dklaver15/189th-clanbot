@@ -157,6 +157,25 @@ public static class GzwTrackerEmbeds
                 .WithButton("Close", $"{IdPrefix}close:{squad.Id}", ButtonStyle.Danger)
                 .Build();
 
+    /// <summary>
+    /// The message for a new join: it pings the leader, or the whole squad once
+    /// it's full. Null when everyone it would ping has pings off.
+    /// </summary>
+    public static (string Text, List<ulong> Pings)? BuildJoinNotice(
+        GzwSquad squad, IReadOnlyList<ulong> members, ulong joined, IReadOnlySet<ulong> pingsOff, string postUrl)
+    {
+        var full = members.Count >= GzwTrackerStore.SquadSize;
+        var pings = (full ? members : members.Take(1)).Where(m => !pingsOff.Contains(m)).ToList();
+        if (pings.Count == 0) return null;
+
+        var task = $"[{GzwEmbeds.Escape(squad.TaskName)}](<{postUrl}>)";
+        var text = full
+            ? $"{string.Join(' ', members.Select(MentionUtils.MentionUser))} Your squad for {task} is full. Time to deploy!"
+            : $"{MentionUtils.MentionUser(members[0])}, {MentionUtils.MentionUser(joined)} joined your squad for {task} " +
+              $"({members.Count} of {GzwTrackerStore.SquadSize}).";
+        return (text, pings);
+    }
+
     // Patch 0.4.5's squad task sharing leaves out boss and Chameleon tasks.
     internal static bool CanShare(GzwTask task) =>
         !task.Name.StartsWith("Like a Boss", StringComparison.OrdinalIgnoreCase)

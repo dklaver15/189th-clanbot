@@ -17,7 +17,8 @@ namespace ClanGuardBot.Handlers;
 ///   /gzw-squad-up — a public squad post for a task, or the tasks most members need.
 ///
 /// Tasks are marked with the buttons on /gzw-task. A squad post pings the members
-/// who need that task, once, unless they turned pings off in /gzw-tasks.
+/// who need that task, once. A join pings the leader, and filling the squad pings
+/// all of it. Members can turn every one of these pings off in /gzw-tasks.
 /// </summary>
 public sealed class GzwTrackerHandler
 {
@@ -37,6 +38,10 @@ public sealed class GzwTrackerHandler
     private readonly BotConfig _config;
     private readonly ILogger<GzwTrackerHandler> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    // Joins already announced, by squad and member, so leaving and rejoining
+    // doesn't ping again. Member 0 stands for the squad filling up.
+    private readonly HashSet<(int SquadId, ulong UserId)> _announced = new();
 
     public GzwTrackerHandler(
         GzwDataService data, IServiceScopeFactory scopes, IOptions<BotConfig> config, ILogger<GzwTrackerHandler> logger)
@@ -322,12 +327,15 @@ public sealed class GzwTrackerHandler
             }
 
             string? problem = null;
+            var joined = false;
             if (GzwTrackerStore.IsOpen(squad, now))
             {
                 switch (action)
                 {
                     case "join":
-                        problem = await GzwTrackerStore.JoinAsync(db, squad, user.Id, now) switch
+                        var result = await GzwTrackerStore.JoinAsync(db, squad, user.Id, now);
+                        joined = result == GzwJoinResult.Joined;
+                        problem = result switch
                         {
                             GzwJoinResult.AlreadyIn => "You're already in this squad.",
                             GzwJoinResult.Full => "This squad is full.",
@@ -361,10 +369,33 @@ public sealed class GzwTrackerHandler
                 m.Embed = GzwTrackerEmbeds.BuildSquad(squad, task, members, regions, open);
                 m.Components = GzwTrackerEmbeds.SquadButtons(squad, members.Count, open);
             });
+
+            if (joined) await AnnounceJoinAsync(db, button, user, squad, members);
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private async Task AnnounceJoinAsync(
+        BotDbContext db, SocketMessageComponent button, SocketGuildUser user, GzwSquad squad, IReadOnlyList<ulong> members)
+    {
+        var isNews = _announced.Add((squad.Id, user.Id));
+        if (members.Count >= GzwTrackerStore.SquadSize) isNews |= _announced.Add((squad.Id, 0));
+        if (!isNews) return;
+
+        var pingsOff = await GzwTrackerStore.PingsOffAsync(db, user.Guild.Id);
+        if (GzwTrackerEmbeds.BuildJoinNotice(squad, members, user.Id, pingsOff, button.Message.GetJumpUrl()) is not { } notice)
+            return;
+
+        try
+        {
+            await button.FollowupAsync(notice.Text, allowedMentions: new AllowedMentions { UserIds = notice.Pings });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Couldn't announce a join to GZW squad {SquadId}", squad.Id);
         }
     }
 

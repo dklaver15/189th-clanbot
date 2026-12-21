@@ -189,6 +189,23 @@ public sealed class GzwTrackerTests : IDisposable
             .OfType<ActionRowComponent>().Single().Components.OfType<ButtonComponent>().First().IsDisabled);
     }
 
+    [Fact]
+    public void Join_notice_pings_the_leader_then_the_full_squad()
+    {
+        var squad = new GzwSquad { Id = 7, TaskId = Favor.Id, TaskName = Favor.Name };
+        var nobody = new HashSet<ulong>();
+
+        var second = GzwTrackerEmbeds.BuildJoinNotice(squad, [Alice, Bob], Bob, nobody, "https://post")!.Value;
+        Assert.Equal("<@10>, <@11> joined your squad for [A Small Favor](<https://post>) (2 of 4).", second.Text);
+        Assert.Equal(new[] { Alice }, second.Pings);
+
+        var full = GzwTrackerEmbeds.BuildJoinNotice(squad, [Alice, Bob, Cara, Dan], Dan, new HashSet<ulong> { Bob }, "https://post")!.Value;
+        Assert.StartsWith("<@10> <@11> <@12> <@13> Your squad", full.Text);
+        Assert.Equal(new[] { Alice, Cara, Dan }, full.Pings);
+
+        Assert.Null(GzwTrackerEmbeds.BuildJoinNotice(squad, [Alice, Bob], Bob, new HashSet<ulong> { Alice }, "https://post"));
+    }
+
     [Theory]
     [InlineData("A Small Favor", true)]
     [InlineData("Like a Boss - Kaptei's Glock 17", false)]
