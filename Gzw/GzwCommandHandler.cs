@@ -1,14 +1,18 @@
+using ClanGuardBot.Models;
 using ClanGuardBot.Services;
 using Discord;
 using Discord.WebSocket;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace ClanGuardBot.Handlers;
 
 /// <summary>
-/// Gray Zone Warfare lookups, open to everyone with public replies:
+/// Gray Zone Warfare lookups, open to everyone with public replies, in the GZW
+/// channel only (<see cref="GzwChannel"/>):
 ///
-///   /gzw-task   — a task's vendor, location, objectives and briefing.
+///   /gzw-task   — a task's vendor, location, objectives and briefing, with tracker
+///                 buttons handled by <see cref="GzwTrackerHandler"/>.
 ///   /gzw-key    — what a key or keycard opens, its sell price and its region.
 ///   /gzw-vendor — what a vendor buys and sells, and the stock at a rank.
 ///   /gzw-map    — a region's map, landing zones, tasks and keys, or the whole island.
@@ -29,17 +33,18 @@ public sealed class GzwCommandHandler
     private const string TacMapUrl = "https://gzwtacmap.com/maps/lamang";
     private const int MaxVendorRank = 4;
     private const int MaxChoices = 25;
-    private const int MaxSuggestions = 10;
 
     // Discord drops an autocomplete answer after 3 seconds.
     private static readonly TimeSpan AutocompleteWait = TimeSpan.FromSeconds(2);
 
     private readonly GzwDataService _data;
+    private readonly BotConfig _config;
     private readonly ILogger<GzwCommandHandler> _logger;
 
-    public GzwCommandHandler(GzwDataService data, ILogger<GzwCommandHandler> logger)
+    public GzwCommandHandler(GzwDataService data, IOptions<BotConfig> config, ILogger<GzwCommandHandler> logger)
     {
         _data = data;
+        _config = config.Value;
         _logger = logger;
     }
 
@@ -107,10 +112,13 @@ public sealed class GzwCommandHandler
     {
         try
         {
+            if (!await GzwChannel.CheckAsync(command, _config)) return;
+
             switch (command.Data.Name)
             {
                 case TaskCommandName:
-                    await LookupAsync(command, _data.GetTasksAsync(), t => Task.FromResult<Reply?>(new(GzwEmbeds.BuildTask(t))));
+                    await LookupAsync(command, _data.GetTasksAsync(), t => Task.FromResult<Reply?>(
+                        new(GzwEmbeds.BuildTask(t), GzwTrackerEmbeds.TaskButtons(t))));
                     break;
                 case KeyCommandName:
                     await LookupAsync(command, _data.GetKeysAsync(), k => BuildKeyAsync(command, k));
@@ -161,19 +169,9 @@ public sealed class GzwCommandHandler
             return;
         }
 
-        var match = GzwSearch.Exact(records, query);
-        if (match is null)
-        {
-            var found = GzwSearch.Find(records, query).ToList();
-            if (found.Count != 1)
-            {
-                await ReplyAsync(command, NoSingleMatch(query, found));
-                return;
-            }
-            match = found[0];
-        }
-
-        await SendAsync(command, await build(match));
+        var (match, problem) = GzwSearch.Resolve(records, query);
+        if (match is null) await ReplyAsync(command, problem);
+        else await SendAsync(command, await build(match));
     }
 
     // Null means the builder already told the caller what went wrong.
@@ -254,16 +252,6 @@ public sealed class GzwCommandHandler
         return new(GzwEmbeds.BuildVendorRank(vendor, rank.Value, stock));
     }
 
-    private static string NoSingleMatch<T>(string query, IReadOnlyList<T> found) where T : IGzwRecord
-    {
-        if (found.Count == 0)
-            return $"Nothing matches \"{Format.Sanitize(query)}\". Try fewer words, or pick from the list as you type.";
-
-        var names = string.Join('\n', found.Take(MaxSuggestions).Select(r => "• " + r.Name));
-        var more = found.Count > MaxSuggestions ? $"\n…and {found.Count - MaxSuggestions} more" : "";
-        return $"{found.Count} matches for \"{Format.Sanitize(query)}\". Which one did you mean?\n{names}{more}";
-    }
-
     /// <summary>Text is a problem report, so only the caller sees it; embeds are public.</summary>
     private static Task ReplyAsync(
         SocketSlashCommand command, string? text = null, Embed? embed = null, MessageComponent? buttons = null) =>
@@ -280,34 +268,31 @@ public sealed class GzwCommandHandler
         return Task.CompletedTask;
     }
 
-    private async Task HandleAutocompleteAsync(SocketAutocompleteInteraction interaction)
+    private Task HandleAutocompleteAsync(SocketAutocompleteInteraction interaction) =>
+        interaction.Data.CommandName switch
+        {
+            TaskCommandName => AnswerAsync(interaction, _data.GetTasksAsync(), _logger),
+            KeyCommandName => AnswerAsync(interaction, _data.GetKeysAsync(), _logger),
+            VendorCommandName => AnswerAsync(interaction, _data.GetVendorsAsync(), _logger),
+            _ => AnswerAsync(interaction, _data.GetRegionsAsync(), _logger),
+        };
+
+    /// <summary>Answers an autocomplete with the records matching what's typed so far.</summary>
+    internal static async Task AnswerAsync<T>(
+        SocketAutocompleteInteraction interaction, Task<IReadOnlyList<T>?> load, ILogger logger) where T : IGzwRecord
     {
         try
         {
             var typed = interaction.Data.Current?.Value?.ToString() ?? "";
-            var results = interaction.Data.CommandName switch
-            {
-                TaskCommandName => await ChoicesAsync(_data.GetTasksAsync(), typed),
-                KeyCommandName => await ChoicesAsync(_data.GetKeysAsync(), typed),
-                VendorCommandName => await ChoicesAsync(_data.GetVendorsAsync(), typed),
-                MapCommandName => await ChoicesAsync(_data.GetRegionsAsync(), typed),
-                _ => [],
-            };
-            await interaction.RespondAsync(results);
+            var records = await load.WaitAsync(AutocompleteWait) ?? [];
+            await interaction.RespondAsync(GzwSearch.Find(records, typed).Take(MaxChoices).Select(ToChoice).ToList());
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "GZW autocomplete failed");
+            logger.LogDebug(ex, "GZW autocomplete failed");
             try { await interaction.RespondAsync(Array.Empty<AutocompleteResult>()); }
             catch { /* expired */ }
         }
-    }
-
-    private static async Task<IEnumerable<AutocompleteResult>> ChoicesAsync<T>(
-        Task<IReadOnlyList<T>?> load, string typed) where T : IGzwRecord
-    {
-        var records = await load.WaitAsync(AutocompleteWait);
-        return GzwSearch.Find(records ?? [], typed).Take(MaxChoices).Select(ToChoice).ToList();
     }
 
     internal static AutocompleteResult ToChoice<T>(T record) where T : IGzwRecord

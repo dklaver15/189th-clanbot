@@ -853,6 +853,121 @@ namespace ClanGuardBot.Migrations
                     b.ToTable("GuestReminders");
                 });
 
+            modelBuilder.Entity("ClanGuardBot.Models.GzwMemberTask", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TaskId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TaskName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<ulong>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuildId", "Status");
+
+                    b.HasIndex("GuildId", "UserId", "TaskId")
+                        .IsUnique();
+
+                    b.ToTable("GzwMemberTasks");
+                });
+
+            modelBuilder.Entity("ClanGuardBot.Models.GzwPingOptOut", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuildId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("GzwPingOptOuts");
+                });
+
+            modelBuilder.Entity("ClanGuardBot.Models.GzwSquad", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("ChannelId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ClosedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<ulong>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("MessageId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("StartedByUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TaskId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TaskName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuildId", "CreatedAtUtc");
+
+                    b.ToTable("GzwSquads");
+                });
+
+            modelBuilder.Entity("ClanGuardBot.Models.GzwSquadMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("GzwSquadId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GzwSquadId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("GzwSquadMembers");
+                });
+
             modelBuilder.Entity("ClanGuardBot.Models.InviteJoin", b =>
                 {
                     b.Property<int>("Id")
@@ -2916,6 +3031,15 @@ namespace ClanGuardBot.Migrations
                     b.HasIndex("GuildId", "Status");
 
                     b.ToTable("XpSeasons");
+                });
+
+            modelBuilder.Entity("ClanGuardBot.Models.GzwSquadMember", b =>
+                {
+                    b.HasOne("ClanGuardBot.Models.GzwSquad", null)
+                        .WithMany()
+                        .HasForeignKey("GzwSquadId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ClanGuardBot.Models.RedsecWinPlayer", b =>

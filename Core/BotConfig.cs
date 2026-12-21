@@ -1930,6 +1930,13 @@ public class BotConfig
     /// </summary>
     public string WardogsGoldApiKey { get; set; } = string.Empty;
 
+    // ─── Gray Zone Warfare ───────────────────────────────────────────
+    /// <summary>
+    /// The only channel where the <c>/gzw-*</c> commands work (its threads
+    /// included). 0 lets them work everywhere.
+    /// </summary>
+    public ulong GzwChannelId { get; set; } = default;
+
     // ─── Satisfactory server ─────────────────────────────────────────
 
     /// <summary>

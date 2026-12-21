@@ -29,7 +29,7 @@ public static partial class GzwEmbeds
     private const int MaxObjectives = 2000;
     private const int MaxKeyTasks = 10;
 
-    private static readonly Color Olive = new(0x6B7B3A);
+    internal static readonly Color Olive = new(0x6B7B3A);
 
     private static readonly string[] CategoriesFirst = { "Weapons", "Ammo", "Magazines" };
 
@@ -168,7 +168,7 @@ public static partial class GzwEmbeds
     }
 
     /// <summary>"INDIA,OSCAR" as "India, Oscar".</summary>
-    private static string? LandingZones(GzwRegion region) =>
+    internal static string? LandingZones(GzwRegion region) =>
         string.IsNullOrWhiteSpace(region.LzCallsign)
             ? null
             : string.Join(", ", region.LzCallsign
@@ -264,20 +264,20 @@ public static partial class GzwEmbeds
 
     private static string Items(int count) => count == 1 ? "1 item" : $"{count} items";
 
-    private static EmbedBuilder Start(string title, string wikiPage, StringBuilder description) =>
+    internal static EmbedBuilder Start(string title, string wikiPage, StringBuilder description) =>
         new EmbedBuilder()
             .WithTitle(Truncate(title, EmbedBuilder.MaxTitleLength))
             .WithUrl("https://gray-zone-warfare.fandom.com/wiki/" + Uri.EscapeDataString(wikiPage.Replace(' ', '_')))
             .WithColor(Olive)
             .WithDescription(description.ToString());
 
-    private static void AddField(EmbedBuilder embed, string name, string? value)
+    internal static void AddField(EmbedBuilder embed, string name, string? value)
     {
         if (!string.IsNullOrWhiteSpace(value))
             embed.AddField(name, Truncate(Escape(value), 1024), inline: true);
     }
 
-    private static string Escape(string s) => MarkdownChars().Replace(s, @"\$0");
+    internal static string Escape(string s) => MarkdownChars().Replace(s, @"\$0");
 
     [GeneratedRegex(@"[\\*_~`|]")]
     private static partial Regex MarkdownChars();

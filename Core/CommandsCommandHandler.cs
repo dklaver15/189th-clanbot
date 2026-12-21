@@ -803,6 +803,10 @@ public class CommandsCommandHandler
                 "Everyone", everyone),
             new("gzw-map", "Show a Gray Zone Warfare map with its landing zones, tasks and keys",
                 "Everyone", everyone),
+            new("gzw-tasks", "See the Gray Zone Warfare tasks you need, grouped by region",
+                "Everyone", everyone),
+            new("gzw-squad-up", "Find clan members for a Gray Zone Warfare task",
+                "Everyone", everyone),
             // list/stats are open to everyone; create needs Create Invite, and
             // assign/info/edit-notes/revoke need InviteManagementMinRank.
             // SyncWithHandlers: InviteCommandHandler.HasInvitePermission

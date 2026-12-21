@@ -80,6 +80,11 @@ public class BotDbContext : DbContext
     // ── REDSEC ranked wins ──
     public DbSet<RedsecWin>            RedsecWins            => Set<RedsecWin>();
     public DbSet<RedsecWinPlayer>      RedsecWinPlayers      => Set<RedsecWinPlayer>();
+    // ── Gray Zone Warfare task tracker ──
+    public DbSet<GzwMemberTask>        GzwMemberTasks        => Set<GzwMemberTask>();
+    public DbSet<GzwSquad>             GzwSquads             => Set<GzwSquad>();
+    public DbSet<GzwSquadMember>       GzwSquadMembers       => Set<GzwSquadMember>();
+    public DbSet<GzwPingOptOut>        GzwPingOptOuts        => Set<GzwPingOptOut>();
 
     public BotDbContext(DbContextOptions<BotDbContext> options) : base(options) { }
 
@@ -767,6 +772,33 @@ public class BotDbContext : DbContext
         modelBuilder.Entity<RedsecWinPlayer>(e =>
         {
             e.HasIndex(p => new { p.RedsecWinId, p.UserId }).IsUnique();
+        });
+
+        // ── Gray Zone Warfare task tracker ────────────────────────────
+        modelBuilder.Entity<GzwMemberTask>(e =>
+        {
+            e.Property(t => t.Status).HasConversion<int>();
+            e.HasIndex(t => new { t.GuildId, t.UserId, t.TaskId }).IsUnique();
+            e.HasIndex(t => new { t.GuildId, t.Status });
+        });
+
+        modelBuilder.Entity<GzwSquad>(e =>
+        {
+            e.HasIndex(s => new { s.GuildId, s.CreatedAtUtc });
+            e.HasMany<GzwSquadMember>()
+                .WithOne()
+                .HasForeignKey(m => m.GzwSquadId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<GzwSquadMember>(e =>
+        {
+            e.HasIndex(m => new { m.GzwSquadId, m.UserId }).IsUnique();
+        });
+
+        modelBuilder.Entity<GzwPingOptOut>(e =>
+        {
+            e.HasIndex(o => new { o.GuildId, o.UserId }).IsUnique();
         });
     }
 }

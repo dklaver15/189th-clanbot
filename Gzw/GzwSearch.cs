@@ -1,8 +1,28 @@
+using Discord;
+
 namespace ClanGuardBot.Services;
 
 /// <summary>Name lookup over a cached dataset, shared by autocomplete and typed-in searches.</summary>
 public static class GzwSearch
 {
+    private const int MaxSuggestions = 10;
+
+    /// <summary>The one record the text means, or a message for the caller about why there isn't one.</summary>
+    public static (T? Match, string? Problem) Resolve<T>(IReadOnlyList<T> records, string query)
+        where T : class, IGzwRecord
+    {
+        if (Exact(records, query) is { } exact) return (exact, null);
+
+        var found = Find(records, query).ToList();
+        if (found.Count == 1) return (found[0], null);
+        if (found.Count == 0)
+            return (null, $"Nothing matches \"{Format.Sanitize(query)}\". Try fewer words, or pick from the list as you type.");
+
+        var names = string.Join('\n', found.Take(MaxSuggestions).Select(r => "• " + r.Name));
+        var more = found.Count > MaxSuggestions ? $"\n…and {found.Count - MaxSuggestions} more" : "";
+        return (null, $"{found.Count} matches for \"{Format.Sanitize(query)}\". Which one did you mean?\n{names}{more}");
+    }
+
     /// <summary>
     /// Records matching every word of <paramref name="query"/>, name matches ahead of
     /// ones that only match on <see cref="IGzwRecord.Detail"/>. A blank query matches all.
