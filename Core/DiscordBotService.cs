@@ -578,6 +578,7 @@ public class DiscordBotService : IHostedService
                 GzwCommandHandler.BuildTaskCommand(),
                 GzwCommandHandler.BuildKeyCommand(),
                 GzwCommandHandler.BuildVendorCommand(),
+                GzwCommandHandler.BuildMapCommand(),
 
                 // /sleeper-*: the clan's Sleeper fantasy football league. Open to
                 // all members; public replies for the two read commands, ephemeral

@@ -8,7 +8,7 @@ namespace ClanGuardBot.Services;
 /// <summary>
 /// Client for the Gray Zone Warfare reference data at gzw-data.dev, a fan-made,
 /// keyless, read-only API built from the Gray Zone Warfare Wiki. Powers
-/// <c>/gzw-task</c>, <c>/gzw-key</c> and <c>/gzw-vendor</c>.
+/// <c>/gzw-task</c>, <c>/gzw-key</c>, <c>/gzw-vendor</c> and <c>/gzw-map</c>.
 ///
 /// Each dataset is fetched whole and cached, so lookups and autocomplete run in
 /// memory. An old copy keeps being served while it refreshes or if the API is down.
@@ -47,12 +47,13 @@ public sealed class GzwDataService
 
     public Task<IReadOnlyList<GzwTask>?> GetTasksAsync() => GetAsync<GzwTask>("tasks");
     public Task<IReadOnlyList<GzwKey>?> GetKeysAsync() => GetAsync<GzwKey>("keys");
+    public Task<IReadOnlyList<GzwRegion>?> GetRegionsAsync() => GetAsync<GzwRegion>("regions");
     public Task<IReadOnlyList<GzwVendor>?> GetVendorsAsync() => GetAsync<GzwVendor>("vendors");
     public Task<IReadOnlyList<GzwStock>?> GetVendorStockAsync() => GetAsync<GzwStock>("vendor_stock");
 
     /// <summary>Loads every dataset the commands use, so the first autocomplete is instant.</summary>
     public Task WarmUpAsync() =>
-        Task.WhenAll(GetTasksAsync(), GetKeysAsync(), GetVendorsAsync(), GetVendorStockAsync());
+        Task.WhenAll(GetTasksAsync(), GetKeysAsync(), GetRegionsAsync(), GetVendorsAsync(), GetVendorStockAsync());
 
     /// <summary>
     /// The dataset, from cache when there is one. Only waits on the network when
@@ -124,7 +125,7 @@ public sealed class GzwDataService
     internal static (IReadOnlyList<T> Data, int TotalPages) ParsePage<T>(string body)
     {
         // Stray spaces left behind where the wiki had links.
-        body = body.Replace(" , ", ", ").Replace(" 's ", "'s ");
+        body = body.Replace(" , ", ", ").Replace(" . ", ". ").Replace(" .\"", ".\"").Replace(" 's ", "'s ");
 
         var page = JsonSerializer.Deserialize<Page<T>>(body, Json)
             ?? throw new JsonException("Empty response");

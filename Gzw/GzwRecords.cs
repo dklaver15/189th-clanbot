@@ -49,5 +49,18 @@ public sealed record GzwVendor(
     public string Detail => FullName is null or "Unknown" ? "" : FullName;
 }
 
+public sealed record GzwRegion(
+    string Id,
+    string Name,
+    string? Tier = null,
+    string? LocalsType = null,
+    string? LzCallsign = null,
+    string? Description = null,
+    string? Image = null) : IGzwRecord
+{
+    public string Detail => string.Join(", ",
+        new[] { Tier is null ? null : "Tier " + Tier, LocalsType }.Where(s => !string.IsNullOrWhiteSpace(s)));
+}
+
 /// <summary>One item a vendor sells, and the vendor rank it unlocks at.</summary>
 public sealed record GzwStock(string Item, string Vendor, int Rank, string Category, string? BuyPrice = null);

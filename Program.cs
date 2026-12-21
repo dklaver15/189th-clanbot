@@ -598,7 +598,7 @@ try
 
     // ── Gray Zone Warfare lookups ────────────────────────────────────
     // GzwDataService is the keyless gzw-data.dev client; GzwCommandHandler owns
-    // /gzw-task, /gzw-key and /gzw-vendor.
+    // /gzw-task, /gzw-key, /gzw-vendor and /gzw-map.
     builder.Services.AddSingleton<GzwDataService>();
     builder.Services.AddSingleton<GzwCommandHandler>();
 

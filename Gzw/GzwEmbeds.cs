@@ -18,12 +18,18 @@ public static partial class GzwEmbeds
         "([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)) " +
         "via [GZW Data](https://gzw-data.dev), reformatted";
 
+    private const string MapCredit = "-# Map: in-game screenshot from the wiki, may predate the latest patch";
+    private const string IslandMapUrl =
+        "https://static.wikia.nocookie.net/gray-zone-warfare/images/8/8b/Lamang_Island_Full_Map_Large.png/revision/latest";
+    private const string PlaceholderDescription = "Little description of the POI";
+
     private const string PriceCredit = "-# Sell price: [GZW Items](https://gzwitems.com)";
     private const string PriceCreditSource = "gzwitems.com";
 
     private const int MaxDescription = 4096;
     private const int MaxBriefing = 1200;
     private const int MaxObjectives = 2000;
+    private const int MaxKeyTasks = 10;
 
     private static readonly Color Olive = new(0x6B7B3A);
 
@@ -72,8 +78,13 @@ public static partial class GzwEmbeds
         return embed.Build();
     }
 
-    public static Embed BuildKey(GzwKey key)
+    /// <summary>
+    /// What a key opens, plus the region it's in when that's known
+    /// (<paramref name="region"/>) and the tasks to pair the trip with.
+    /// </summary>
+    public static Embed BuildKey(GzwKey key, GzwRegion? region = null, IReadOnlyList<GzwTask>? regionTasks = null)
     {
+        var map = region is null ? null : GzwRegions.MapUrl(region);
         var sb = new StringBuilder(string.IsNullOrWhiteSpace(key.Usage)
             ? "The wiki has no usage notes for this key yet."
             : Escape(key.Usage));
@@ -81,14 +92,89 @@ public static partial class GzwEmbeds
         sb.Append("\n\n").Append(Credit);
         if (key.SellPrice is not null && key.SellPriceSource == PriceCreditSource)
             sb.Append('\n').Append(PriceCredit);
+        if (map is not null) sb.Append('\n').Append(MapCredit);
 
         var embed = Start("🔑 " + key.Name, key.Name, sb);
-        AddField(embed, "Location", key.Town);
+        if (region is null) AddField(embed, "Location", key.Town);
+        else AddRegionFields(embed, region, includeName: true);
         AddField(embed, "Map coordinates", key.MapLocation);
         AddField(embed, "Inside", key.RoomContains);
         AddField(embed, "Sells for", key.SellPrice);
+
+        if (region is not null && regionTasks is { Count: > 0 })
+        {
+            var names = string.Join(", ", regionTasks.Take(MaxKeyTasks).Select(t => Escape(t.Name)));
+            if (regionTasks.Count > MaxKeyTasks) names += $" and {regionTasks.Count - MaxKeyTasks} more in `/gzw-map`";
+            embed.AddField("Tasks in " + region.Name, Truncate(names, 1024));
+        }
+
+        if (map is not null) embed.WithImageUrl(map);
         return embed.Build();
     }
+
+    /// <summary>A region's map, or the whole island when the wiki has none, with its tasks and keys.</summary>
+    public static Embed BuildMap(GzwRegion region, IReadOnlyList<GzwTask> tasks, IReadOnlyList<GzwKey> keys)
+    {
+        var map = GzwRegions.MapUrl(region);
+        var sb = new StringBuilder();
+
+        if (region.Description is { } about && !about.StartsWith(PlaceholderDescription, StringComparison.Ordinal))
+            sb.Append(Truncate(Escape(about), 600)).Append("\n\n");
+
+        if (tasks.Count > 0)
+        {
+            sb.Append($"**Tasks ({tasks.Count})**\n");
+            foreach (var vendor in tasks.GroupBy(t => t.Vendor ?? "Other").OrderBy(g => g.Key, StringComparer.Ordinal))
+                sb.Append($"{Escape(vendor.Key)}: {string.Join(", ", vendor.Select(t => Escape(t.Name)))}\n");
+            sb.Append('\n');
+        }
+
+        if (keys.Count > 0)
+            sb.Append($"**Keys ({keys.Count})**\n").AppendJoin(", ", keys.Select(k => Escape(k.Name))).Append("\n\n");
+
+        if (map is null) sb.Append("The wiki has no map of this region yet, so this is the whole island.\n\n");
+
+        var ending = Credit + "\n" + MapCredit;
+        var body = Truncate(sb.ToString().TrimEnd(), MaxDescription - ending.Length - 2);
+        var embed = Start("🗺️ " + region.Name, region.Name, new StringBuilder(body).Append("\n\n").Append(ending));
+        AddRegionFields(embed, region, includeName: false);
+        return embed.WithImageUrl(map ?? IslandMapUrl).Build();
+    }
+
+    /// <summary>The whole island, with every region's tier, garrison and landing zones.</summary>
+    public static Embed BuildIsland(IReadOnlyList<GzwRegion> regions)
+    {
+        var sb = new StringBuilder("Pick a `region` for its map, tasks and keys.\n");
+        foreach (var tier in regions.GroupBy(r => r.Tier).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            sb.Append(tier.Key is null ? "\n**Other**\n" : $"\n**Tier {Escape(tier.Key)}**\n");
+            foreach (var region in tier.OrderBy(r => r.Name, StringComparer.Ordinal))
+            {
+                sb.Append(Escape(region.Name));
+                if (region.LocalsType is not null) sb.Append(": ").Append(Escape(region.LocalsType));
+                if (LandingZones(region) is { } zones) sb.Append(" (LZ ").Append(zones).Append(')');
+                sb.Append('\n');
+            }
+        }
+        sb.Append('\n').Append(Credit).Append('\n').Append(MapCredit);
+        return Start("🗺️ Lamang Island", "Lamang Island", sb).WithImageUrl(IslandMapUrl).Build();
+    }
+
+    private static void AddRegionFields(EmbedBuilder embed, GzwRegion region, bool includeName)
+    {
+        if (includeName) AddField(embed, "Region", region.Name);
+        AddField(embed, "Tier", region.Tier);
+        AddField(embed, "Controlled by", region.LocalsType);
+        AddField(embed, "Landing zones", LandingZones(region));
+    }
+
+    /// <summary>"INDIA,OSCAR" as "India, Oscar".</summary>
+    private static string? LandingZones(GzwRegion region) =>
+        string.IsNullOrWhiteSpace(region.LzCallsign)
+            ? null
+            : string.Join(", ", region.LzCallsign
+                .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Select(z => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(z.ToLowerInvariant())));
 
     /// <summary>Who the vendor is, and how many items of each kind unlock at each rank.</summary>
     public static Embed BuildVendor(GzwVendor vendor, IReadOnlyList<GzwStock> stock, int taskCount)

@@ -9,19 +9,24 @@ namespace ClanGuardBot.Handlers;
 /// Gray Zone Warfare lookups, open to everyone with public replies:
 ///
 ///   /gzw-task   — a task's vendor, location, objectives and briefing.
-///   /gzw-key    — what a key or keycard opens, and its sell price.
+///   /gzw-key    — what a key or keycard opens, its sell price and its region.
 ///   /gzw-vendor — what a vendor buys and sells, and the stock at a rank.
+///   /gzw-map    — a region's map, landing zones, tasks and keys, or the whole island.
 ///
-/// Data from <see cref="GzwDataService"/>.
+/// Data from <see cref="GzwDataService"/>. Exact door locations are only on GZW Tac
+/// Map, whose terms rule out bots and scraping, so replies link there instead.
 /// </summary>
 public sealed class GzwCommandHandler
 {
     public const string TaskCommandName = "gzw-task";
     public const string KeyCommandName = "gzw-key";
     public const string VendorCommandName = "gzw-vendor";
+    public const string MapCommandName = "gzw-map";
 
     private const string NameOption = "name";
     private const string RankOption = "rank";
+    private const string RegionOption = "region";
+    private const string TacMapUrl = "https://gzwtacmap.com/maps/lamang";
     private const int MaxVendorRank = 4;
     private const int MaxChoices = 25;
     private const int MaxSuggestions = 10;
@@ -65,22 +70,35 @@ public sealed class GzwCommandHandler
             .Build();
     }
 
+    public static SlashCommandProperties BuildMapCommand() =>
+        new SlashCommandBuilder()
+            .WithName(MapCommandName)
+            .WithDescription("Show a Gray Zone Warfare map with its landing zones, tasks and keys")
+            .AddOption(LookupOption(RegionOption, "Region name. Leave blank for the whole island.", required: false))
+            .Build();
+
     private static SlashCommandBuilder Command(string name, string description, string nameDescription) =>
         new SlashCommandBuilder()
             .WithName(name)
             .WithDescription(description)
-            .AddOption(new SlashCommandOptionBuilder()
-                .WithName(NameOption)
-                .WithDescription(nameDescription)
-                .WithType(ApplicationCommandOptionType.String)
-                .WithRequired(true)
-                .WithMaxLength(100)
-                .WithAutocomplete(true));
+            .AddOption(LookupOption(NameOption, nameDescription, required: true));
+
+    private static SlashCommandOptionBuilder LookupOption(string name, string description, bool required) =>
+        new SlashCommandOptionBuilder()
+            .WithName(name)
+            .WithDescription(description)
+            .WithType(ApplicationCommandOptionType.String)
+            .WithRequired(required)
+            .WithMaxLength(100)
+            .WithAutocomplete(true);
+
+    private static bool IsOurs(string commandName) =>
+        commandName is TaskCommandName or KeyCommandName or VendorCommandName or MapCommandName;
 
     private Task OnSlashCommandAsync(SocketSlashCommand command)
     {
         // Off the gateway thread, since a cold cache waits on the network.
-        if (command.Data.Name is TaskCommandName or KeyCommandName or VendorCommandName)
+        if (IsOurs(command.Data.Name))
             _ = Task.Run(() => HandleCommandAsync(command));
         return Task.CompletedTask;
     }
@@ -92,13 +110,17 @@ public sealed class GzwCommandHandler
             switch (command.Data.Name)
             {
                 case TaskCommandName:
-                    await LookupAsync(command, _data.GetTasksAsync(), t => Task.FromResult<Embed?>(GzwEmbeds.BuildTask(t)));
+                    await LookupAsync(command, _data.GetTasksAsync(), t => Task.FromResult<Reply?>(new(GzwEmbeds.BuildTask(t))));
                     break;
                 case KeyCommandName:
-                    await LookupAsync(command, _data.GetKeysAsync(), k => Task.FromResult<Embed?>(GzwEmbeds.BuildKey(k)));
+                    await LookupAsync(command, _data.GetKeysAsync(), k => BuildKeyAsync(command, k));
                     break;
                 case VendorCommandName:
                     await LookupAsync(command, _data.GetVendorsAsync(), v => BuildVendorAsync(command, v));
+                    break;
+                case MapCommandName:
+                    await LookupAsync(command, _data.GetRegionsAsync(), r => BuildMapAsync(command, r),
+                        regions => new(GzwEmbeds.BuildIsland(regions), LinkButton("Open interactive map", TacMapUrl)));
                     break;
             }
         }
@@ -110,12 +132,21 @@ public sealed class GzwCommandHandler
         }
     }
 
+    private sealed record Reply(Embed Embed, MessageComponent? Buttons = null);
+
+    /// <summary>
+    /// Finds the record named in the command's text option and posts what
+    /// <paramref name="build"/> makes of it. <paramref name="blank"/> answers when
+    /// that option was left out.
+    /// </summary>
     private async Task LookupAsync<T>(
-        SocketSlashCommand command, Task<IReadOnlyList<T>?> load, Func<T, Task<Embed?>> build)
+        SocketSlashCommand command,
+        Task<IReadOnlyList<T>?> load,
+        Func<T, Task<Reply?>> build,
+        Func<IReadOnlyList<T>, Reply>? blank = null)
         where T : class, IGzwRecord
     {
-        // Cached data answers at once; only a cold fetch needs the "thinking" state.
-        if (!load.IsCompleted) await command.DeferAsync();
+        await DeferUnlessReadyAsync(command, load);
 
         if (await load is not { } records)
         {
@@ -123,7 +154,14 @@ public sealed class GzwCommandHandler
             return;
         }
 
-        var query = (command.Data.Options.FirstOrDefault(o => o.Name == NameOption)?.Value as string ?? "").Trim();
+        var query = command.Data.Options.Select(o => o.Value).OfType<string>().FirstOrDefault()?.Trim() ?? "";
+        if (query.Length == 0 && blank is not null)
+        {
+            var reply = blank(records);
+            await ReplyAsync(command, embed: reply.Embed, buttons: reply.Buttons);
+            return;
+        }
+
         var match = GzwSearch.Exact(records, query);
         if (match is null)
         {
@@ -136,14 +174,48 @@ public sealed class GzwCommandHandler
             match = found[0];
         }
 
-        if (await build(match) is { } embed) await ReplyAsync(command, embed: embed);
+        if (await build(match) is { } built)
+            await ReplyAsync(command, embed: built.Embed, buttons: built.Buttons);
     }
 
-    private async Task<Embed?> BuildVendorAsync(SocketSlashCommand command, GzwVendor vendor)
+    // Cached data answers at once; only a cold fetch needs the "thinking" state.
+    private static Task DeferUnlessReadyAsync(SocketSlashCommand command, params Task[] loads) =>
+        command.HasResponded || loads.All(l => l.IsCompleted) ? Task.CompletedTask : command.DeferAsync();
+
+    private static MessageComponent LinkButton(string label, string url) =>
+        new ComponentBuilder().WithButton(label, style: ButtonStyle.Link, url: url).Build();
+
+    private async Task<Reply?> BuildKeyAsync(SocketSlashCommand command, GzwKey key)
+    {
+        var loadRegions = _data.GetRegionsAsync();
+        var loadTasks = _data.GetTasksAsync();
+        await DeferUnlessReadyAsync(command, loadRegions, loadTasks);
+
+        var regions = await loadRegions ?? [];
+        var region = GzwRegions.ForKey(key, regions);
+        var tasks = region is null ? [] : GzwRegions.TasksIn(region, await loadTasks ?? [], regions);
+        return new(GzwEmbeds.BuildKey(key, region, tasks), LinkButton("Find the door on GZW Tac Map", TacMapUrl + "/keys"));
+    }
+
+    private async Task<Reply?> BuildMapAsync(SocketSlashCommand command, GzwRegion region)
+    {
+        var loadRegions = _data.GetRegionsAsync();
+        var loadTasks = _data.GetTasksAsync();
+        var loadKeys = _data.GetKeysAsync();
+        await DeferUnlessReadyAsync(command, loadRegions, loadTasks, loadKeys);
+
+        var regions = await loadRegions ?? [];
+        var embed = GzwEmbeds.BuildMap(region,
+            GzwRegions.TasksIn(region, await loadTasks ?? [], regions),
+            GzwRegions.KeysIn(region, await loadKeys ?? [], regions));
+        return new(embed, LinkButton("Open interactive map", TacMapUrl));
+    }
+
+    private async Task<Reply?> BuildVendorAsync(SocketSlashCommand command, GzwVendor vendor)
     {
         var loadStock = _data.GetVendorStockAsync();
         var loadTasks = _data.GetTasksAsync();
-        if (!command.HasResponded && !(loadStock.IsCompleted && loadTasks.IsCompleted)) await command.DeferAsync();
+        await DeferUnlessReadyAsync(command, loadStock, loadTasks);
 
         var stock = (await loadStock)?.Where(s => s.Vendor == vendor.Name).ToList();
         var rank = command.Data.Options.FirstOrDefault(o => o.Name == RankOption)?.Value is long r ? (int?)r : null;
@@ -151,7 +223,7 @@ public sealed class GzwCommandHandler
         if (rank is null)
         {
             var tasks = (await loadTasks)?.Count(t => t.Vendor == vendor.Name) ?? 0;
-            return GzwEmbeds.BuildVendor(vendor, stock ?? [], tasks);
+            return new(GzwEmbeds.BuildVendor(vendor, stock ?? [], tasks));
         }
 
         if (stock is null)
@@ -166,7 +238,7 @@ public sealed class GzwCommandHandler
             return null;
         }
 
-        return GzwEmbeds.BuildVendorRank(vendor, rank.Value, stock);
+        return new(GzwEmbeds.BuildVendorRank(vendor, rank.Value, stock));
     }
 
     private static string NoSingleMatch<T>(string query, IReadOnlyList<T> found) where T : IGzwRecord
@@ -180,14 +252,17 @@ public sealed class GzwCommandHandler
     }
 
     /// <summary>Text is a problem report, so only the caller sees it; embeds are public.</summary>
-    private static Task ReplyAsync(SocketSlashCommand command, string? text = null, Embed? embed = null) =>
+    private static Task ReplyAsync(
+        SocketSlashCommand command, string? text = null, Embed? embed = null, MessageComponent? buttons = null) =>
         command.HasResponded
-            ? command.FollowupAsync(text, embed: embed, ephemeral: embed is null, allowedMentions: AllowedMentions.None)
-            : command.RespondAsync(text, embed: embed, ephemeral: embed is null, allowedMentions: AllowedMentions.None);
+            ? command.FollowupAsync(text, embed: embed, components: buttons,
+                ephemeral: embed is null, allowedMentions: AllowedMentions.None)
+            : command.RespondAsync(text, embed: embed, components: buttons,
+                ephemeral: embed is null, allowedMentions: AllowedMentions.None);
 
     private Task OnAutocompleteAsync(SocketAutocompleteInteraction interaction)
     {
-        if (interaction.Data.CommandName is TaskCommandName or KeyCommandName or VendorCommandName)
+        if (IsOurs(interaction.Data.CommandName))
             _ = Task.Run(() => HandleAutocompleteAsync(interaction));
         return Task.CompletedTask;
     }
@@ -202,6 +277,7 @@ public sealed class GzwCommandHandler
                 TaskCommandName => await ChoicesAsync(_data.GetTasksAsync(), typed),
                 KeyCommandName => await ChoicesAsync(_data.GetKeysAsync(), typed),
                 VendorCommandName => await ChoicesAsync(_data.GetVendorsAsync(), typed),
+                MapCommandName => await ChoicesAsync(_data.GetRegionsAsync(), typed),
                 _ => [],
             };
             await interaction.RespondAsync(results);

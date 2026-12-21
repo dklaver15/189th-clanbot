@@ -128,6 +128,88 @@ public class GzwTests
         Assert.EndsWith(GzwEmbeds.Credit, embed.Description);
     }
 
+    private const string Wiki = "https://static.wikia.nocookie.net/gray-zone-warfare/images/";
+
+    private static readonly GzwRegion Narith = new("fort-narith", "Fort Narith", "3", "LAF Soldiers", "DELTA",
+        "Little description of the POI without too much extra things",
+        Wiki + "9/9c/Fort_Narith_Zoomed_Map.png/revision/latest/scale-to-width-down/200?cb=20240505142709");
+    private static readonly GzwRegion PhaLang = new("pha-lang", "Pha Lang", "1", "Rebels", "ALPHA",
+        Image: Wiki + "f/f7/ST_Trashed_Campsite_1_overview.png/revision/latest/scale-to-width-down/200?cb=1");
+    private static readonly GzwRegion Airfield = new("pha-lang-airfield", "Pha Lang Airfield", "2", "Rebels", "GOLF");
+    private static readonly GzwRegion Hunters = new("hunters-paradise", "Hunter's Paradise", "2", "Rebels", "INDIA,OSCAR");
+    private static readonly GzwRegion[] Regions = { Narith, PhaLang, Airfield, Hunters };
+
+    [Fact]
+    public void Find_reads_every_region_and_keeps_the_airfield_apart_from_the_town()
+    {
+        Assert.Equal(new[] { Airfield }, GzwRegions.Find("Pha Lang Airfield", Regions));
+        Assert.Equal(new[] { Narith, PhaLang }, GzwRegions.Find("Pha Lang, North of Fort Narith", Regions));
+        Assert.Equal(new[] { Hunters }, GzwRegions.Find("hunter’s paradise", Regions));
+        Assert.Equal(new[] { Hunters }, GzwRegions.Find("Sunset Chalet", Regions));
+        Assert.Empty(GzwRegions.Find("Lamang Island", Regions));
+        Assert.Empty(GzwRegions.Find(null, Regions));
+    }
+
+    [Fact]
+    public void ForKey_trusts_the_name_over_the_description()
+    {
+        Assert.Equal(Narith, GzwRegions.ForKey(new("k", "Fort Narith HQ Key", "Unlocks a door in Pha Lang"), Regions));
+        Assert.Equal(PhaLang, GzwRegions.ForKey(new("k", "Office Key", "Unlocks a door in Pha Lang"), Regions));
+        Assert.Null(GzwRegions.ForKey(new("k", "School Room Key", "Unlocks a door on Lamang Island"), Regions));
+    }
+
+    [Fact]
+    public void MapUrl_takes_full_size_maps_only()
+    {
+        Assert.Equal(Wiki + "9/9c/Fort_Narith_Zoomed_Map.png/revision/latest", GzwRegions.MapUrl(Narith));
+        Assert.Null(GzwRegions.MapUrl(PhaLang));
+        Assert.Null(GzwRegions.MapUrl(Airfield));
+    }
+
+    [Fact]
+    public void Key_embed_adds_its_region_tasks_and_map()
+    {
+        var tasks = Enumerable.Range(1, 12).Select(i => new GzwTask($"t{i}", $"Task {i}")).ToList();
+        var embed = GzwEmbeds.BuildKey(Keys[0], Narith, tasks);
+
+        Assert.Equal("Delta", embed.Fields.Single(f => f.Name == "Landing zones").Value);
+        Assert.EndsWith("Task 10 and 2 more in `/gzw-map`", embed.Fields.Single(f => f.Name == "Tasks in Fort Narith").Value);
+        Assert.Equal(GzwRegions.MapUrl(Narith), embed.Image!.Value.Url);
+
+        var unplaced = GzwEmbeds.BuildKey(Keys[0]);
+        Assert.Empty(unplaced.Fields);
+        Assert.Null(unplaced.Image);
+    }
+
+    [Fact]
+    public void Map_embed_lists_tasks_and_keys_and_falls_back_to_the_island()
+    {
+        var embed = GzwEmbeds.BuildMap(Narith, new[] { FolderTask }, new[] { Keys[0] });
+        Assert.StartsWith("**Tasks (1)**\nTurncoat: A Small Favor\n\n**Keys (1)**\nA102 Key\n", embed.Description);
+        Assert.Equal(GzwRegions.MapUrl(Narith), embed.Image!.Value.Url);
+
+        var noMap = GzwEmbeds.BuildMap(Hunters, [], []);
+        Assert.Contains("whole island", noMap.Description);
+        Assert.Contains("Lamang_Island_Full_Map", noMap.Image!.Value.Url);
+        Assert.Equal("India, Oscar", noMap.Fields.Single(f => f.Name == "Landing zones").Value);
+    }
+
+    [Fact]
+    public void Island_embed_groups_regions_by_tier()
+    {
+        var text = GzwEmbeds.BuildIsland(Regions).Description;
+        Assert.Contains("**Tier 2**\nHunter's Paradise: Rebels (LZ India, Oscar)\nPha Lang Airfield: Rebels (LZ Golf)\n", text);
+        Assert.True(text.IndexOf("Tier 1", StringComparison.Ordinal) < text.IndexOf("Tier 3", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Map_region_is_optional()
+    {
+        var option = Assert.Single(GzwCommandHandler.BuildMapCommand().Options.Value);
+        Assert.False(option.IsRequired);
+        Assert.True(option.IsAutocomplete);
+    }
+
     [Fact]
     public void Vendor_rank_is_a_pick_list()
     {
