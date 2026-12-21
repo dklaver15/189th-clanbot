@@ -120,7 +120,7 @@ public sealed class GzwCommandHandler
                     break;
                 case MapCommandName:
                     await LookupAsync(command, _data.GetRegionsAsync(), r => BuildMapAsync(command, r),
-                        regions => new(GzwEmbeds.BuildIsland(regions), LinkButton("Open interactive map", TacMapUrl)));
+                        regions => BuildIslandAsync(command, regions));
                     break;
             }
         }
@@ -143,7 +143,7 @@ public sealed class GzwCommandHandler
         SocketSlashCommand command,
         Task<IReadOnlyList<T>?> load,
         Func<T, Task<Reply?>> build,
-        Func<IReadOnlyList<T>, Reply>? blank = null)
+        Func<IReadOnlyList<T>, Task<Reply?>>? blank = null)
         where T : class, IGzwRecord
     {
         await DeferUnlessReadyAsync(command, load);
@@ -157,8 +157,7 @@ public sealed class GzwCommandHandler
         var query = command.Data.Options.Select(o => o.Value).OfType<string>().FirstOrDefault()?.Trim() ?? "";
         if (query.Length == 0 && blank is not null)
         {
-            var reply = blank(records);
-            await ReplyAsync(command, embed: reply.Embed, buttons: reply.Buttons);
+            await SendAsync(command, await blank(records));
             return;
         }
 
@@ -174,9 +173,12 @@ public sealed class GzwCommandHandler
             match = found[0];
         }
 
-        if (await build(match) is { } built)
-            await ReplyAsync(command, embed: built.Embed, buttons: built.Buttons);
+        await SendAsync(command, await build(match));
     }
+
+    // Null means the builder already told the caller what went wrong.
+    private static Task SendAsync(SocketSlashCommand command, Reply? reply) =>
+        reply is null ? Task.CompletedTask : ReplyAsync(command, embed: reply.Embed, buttons: reply.Buttons);
 
     // Cached data answers at once; only a cold fetch needs the "thinking" state.
     private static Task DeferUnlessReadyAsync(SocketSlashCommand command, params Task[] loads) =>
@@ -202,13 +204,24 @@ public sealed class GzwCommandHandler
         var loadRegions = _data.GetRegionsAsync();
         var loadTasks = _data.GetTasksAsync();
         var loadKeys = _data.GetKeysAsync();
-        await DeferUnlessReadyAsync(command, loadRegions, loadTasks, loadKeys);
+        var loadPages = _data.GetPagesAsync();
+        await DeferUnlessReadyAsync(command, loadRegions, loadTasks, loadKeys, loadPages);
 
         var regions = await loadRegions ?? [];
         var embed = GzwEmbeds.BuildMap(region,
             GzwRegions.TasksIn(region, await loadTasks ?? [], regions),
-            GzwRegions.KeysIn(region, await loadKeys ?? [], regions));
+            GzwRegions.KeysIn(region, await loadKeys ?? [], regions),
+            GzwRegions.IslandMapUrl(await loadPages));
         return new(embed, LinkButton("Open interactive map", TacMapUrl));
+    }
+
+    private async Task<Reply?> BuildIslandAsync(SocketSlashCommand command, IReadOnlyList<GzwRegion> regions)
+    {
+        var loadPages = _data.GetPagesAsync();
+        await DeferUnlessReadyAsync(command, loadPages);
+
+        return new(GzwEmbeds.BuildIsland(regions, GzwRegions.IslandMapUrl(await loadPages)),
+            LinkButton("Open interactive map", TacMapUrl));
     }
 
     private async Task<Reply?> BuildVendorAsync(SocketSlashCommand command, GzwVendor vendor)

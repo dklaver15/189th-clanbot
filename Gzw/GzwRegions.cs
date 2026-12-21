@@ -48,15 +48,28 @@ public static partial class GzwRegions
     }
 
     /// <summary>
-    /// Full-size link to the region's map, or null. The API gives one image per
-    /// region, and for some it's a screenshot or a key icon rather than a map.
+    /// Link to the region's map, or null. The API gives one image per region, and
+    /// for some it's a screenshot or a key icon rather than a map.
     /// </summary>
-    public static string? MapUrl(GzwRegion region)
+    public static string? MapUrl(GzwRegion region) => MapUrl(region.Image);
+
+    /// <summary>Link to the whole island's map.</summary>
+    public static string IslandMapUrl(IEnumerable<GzwPage>? pages) =>
+        MapUrl(pages?.FirstOrDefault(p => p.Id == "lamang-island")?.Image) ?? DefaultIslandMapUrl;
+
+    private const string DefaultIslandMapUrl =
+        "https://static.wikia.nocookie.net/gray-zone-warfare/images/1/1b/Lamang_Island_Map.jpg/revision/latest/scale-to-width-down/3000";
+
+    // The cb value changes with each upload. Keeping it gives a replaced map a new
+    // link, so Discord doesn't go on showing its cached copy of the old one.
+    private static string? MapUrl(string? image)
     {
-        var match = MapImage().Match(region.Image ?? "");
-        return match.Success ? match.Value + "/revision/latest" : null;
+        var match = MapImage().Match(image ?? "");
+        return match.Success
+            ? $"{match.Groups["file"].Value}/revision/latest/scale-to-width-down/3000{match.Groups["version"].Value}"
+            : null;
     }
 
-    [GeneratedRegex(@"^https://static\.wikia\.nocookie\.net/[^?]*_(?:Map|Overview)\.(?:png|jpg|webp)")]
+    [GeneratedRegex(@"^(?<file>https://static\.wikia\.nocookie\.net/[^?]*_(?:Map|Overview)\.(?:png|jpg|webp))/revision/latest[^?]*(?<version>\?cb=\d+)?")]
     private static partial Regex MapImage();
 }

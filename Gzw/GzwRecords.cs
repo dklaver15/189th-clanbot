@@ -62,5 +62,8 @@ public sealed record GzwRegion(
         new[] { Tier is null ? null : "Tier " + Tier, LocalsType }.Where(s => !string.IsNullOrWhiteSpace(s)));
 }
 
+/// <summary>A general wiki page. Only the island page is used, for its map.</summary>
+public sealed record GzwPage(string Id, string? Image = null);
+
 /// <summary>One item a vendor sells, and the vendor rank it unlocks at.</summary>
 public sealed record GzwStock(string Item, string Vendor, int Rank, string Category, string? BuyPrice = null);

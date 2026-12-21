@@ -159,11 +159,28 @@ public class GzwTests
     }
 
     [Fact]
-    public void MapUrl_takes_full_size_maps_only()
+    public void MapUrl_takes_maps_only_and_keeps_the_version()
     {
-        Assert.Equal(Wiki + "9/9c/Fort_Narith_Zoomed_Map.png/revision/latest", GzwRegions.MapUrl(Narith));
+        Assert.Equal(
+            Wiki + "9/9c/Fort_Narith_Zoomed_Map.png/revision/latest/scale-to-width-down/3000?cb=20240505142709",
+            GzwRegions.MapUrl(Narith));
         Assert.Null(GzwRegions.MapUrl(PhaLang));
         Assert.Null(GzwRegions.MapUrl(Airfield));
+    }
+
+    [Fact]
+    public void IslandMapUrl_follows_the_wiki_and_has_a_fallback()
+    {
+        var pages = new GzwPage[]
+        {
+            new("locations", Wiki + "8/8b/Other_Map.png/revision/latest?cb=1"),
+            new("lamang-island", Wiki + "a/aa/New_Island_Map.jpg/revision/latest/scale-to-width-down/200?cb=2"),
+        };
+
+        Assert.Equal(Wiki + "a/aa/New_Island_Map.jpg/revision/latest/scale-to-width-down/3000?cb=2",
+            GzwRegions.IslandMapUrl(pages));
+        Assert.Contains("Lamang_Island_Map.jpg", GzwRegions.IslandMapUrl(null));
+        Assert.Contains("Lamang_Island_Map.jpg", GzwRegions.IslandMapUrl([new("lamang-island")]));
     }
 
     [Fact]
@@ -184,20 +201,20 @@ public class GzwTests
     [Fact]
     public void Map_embed_lists_tasks_and_keys_and_falls_back_to_the_island()
     {
-        var embed = GzwEmbeds.BuildMap(Narith, new[] { FolderTask }, new[] { Keys[0] });
+        var embed = GzwEmbeds.BuildMap(Narith, new[] { FolderTask }, new[] { Keys[0] }, "https://island");
         Assert.StartsWith("**Tasks (1)**\nTurncoat: A Small Favor\n\n**Keys (1)**\nA102 Key\n", embed.Description);
         Assert.Equal(GzwRegions.MapUrl(Narith), embed.Image!.Value.Url);
 
-        var noMap = GzwEmbeds.BuildMap(Hunters, [], []);
+        var noMap = GzwEmbeds.BuildMap(Hunters, [], [], "https://island");
         Assert.Contains("whole island", noMap.Description);
-        Assert.Contains("Lamang_Island_Full_Map", noMap.Image!.Value.Url);
+        Assert.Equal("https://island", noMap.Image!.Value.Url);
         Assert.Equal("India, Oscar", noMap.Fields.Single(f => f.Name == "Landing zones").Value);
     }
 
     [Fact]
     public void Island_embed_groups_regions_by_tier()
     {
-        var text = GzwEmbeds.BuildIsland(Regions).Description;
+        var text = GzwEmbeds.BuildIsland(Regions, "https://island").Description;
         Assert.Contains("**Tier 2**\nHunter's Paradise: Rebels (LZ India, Oscar)\nPha Lang Airfield: Rebels (LZ Golf)\n", text);
         Assert.True(text.IndexOf("Tier 1", StringComparison.Ordinal) < text.IndexOf("Tier 3", StringComparison.Ordinal));
     }

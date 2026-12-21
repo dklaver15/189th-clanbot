@@ -48,12 +48,14 @@ public sealed class GzwDataService
     public Task<IReadOnlyList<GzwTask>?> GetTasksAsync() => GetAsync<GzwTask>("tasks");
     public Task<IReadOnlyList<GzwKey>?> GetKeysAsync() => GetAsync<GzwKey>("keys");
     public Task<IReadOnlyList<GzwRegion>?> GetRegionsAsync() => GetAsync<GzwRegion>("regions");
+    public Task<IReadOnlyList<GzwPage>?> GetPagesAsync() => GetAsync<GzwPage>("game_systems");
     public Task<IReadOnlyList<GzwVendor>?> GetVendorsAsync() => GetAsync<GzwVendor>("vendors");
     public Task<IReadOnlyList<GzwStock>?> GetVendorStockAsync() => GetAsync<GzwStock>("vendor_stock");
 
     /// <summary>Loads every dataset the commands use, so the first autocomplete is instant.</summary>
     public Task WarmUpAsync() =>
-        Task.WhenAll(GetTasksAsync(), GetKeysAsync(), GetRegionsAsync(), GetVendorsAsync(), GetVendorStockAsync());
+        Task.WhenAll(GetTasksAsync(), GetKeysAsync(), GetRegionsAsync(), GetPagesAsync(),
+            GetVendorsAsync(), GetVendorStockAsync());
 
     /// <summary>
     /// The dataset, from cache when there is one. Only waits on the network when

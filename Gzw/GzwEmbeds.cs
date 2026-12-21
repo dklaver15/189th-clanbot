@@ -19,8 +19,6 @@ public static partial class GzwEmbeds
         "via [GZW Data](https://gzw-data.dev), reformatted";
 
     private const string MapCredit = "-# Map: in-game screenshot from the wiki, may predate the latest patch";
-    private const string IslandMapUrl =
-        "https://static.wikia.nocookie.net/gray-zone-warfare/images/8/8b/Lamang_Island_Full_Map_Large.png/revision/latest";
     private const string PlaceholderDescription = "Little description of the POI";
 
     private const string PriceCredit = "-# Sell price: [GZW Items](https://gzwitems.com)";
@@ -113,7 +111,8 @@ public static partial class GzwEmbeds
     }
 
     /// <summary>A region's map, or the whole island when the wiki has none, with its tasks and keys.</summary>
-    public static Embed BuildMap(GzwRegion region, IReadOnlyList<GzwTask> tasks, IReadOnlyList<GzwKey> keys)
+    public static Embed BuildMap(
+        GzwRegion region, IReadOnlyList<GzwTask> tasks, IReadOnlyList<GzwKey> keys, string islandMapUrl)
     {
         var map = GzwRegions.MapUrl(region);
         var sb = new StringBuilder();
@@ -138,11 +137,11 @@ public static partial class GzwEmbeds
         var body = Truncate(sb.ToString().TrimEnd(), MaxDescription - ending.Length - 2);
         var embed = Start("🗺️ " + region.Name, region.Name, new StringBuilder(body).Append("\n\n").Append(ending));
         AddRegionFields(embed, region, includeName: false);
-        return embed.WithImageUrl(map ?? IslandMapUrl).Build();
+        return embed.WithImageUrl(map ?? islandMapUrl).Build();
     }
 
     /// <summary>The whole island, with every region's tier, garrison and landing zones.</summary>
-    public static Embed BuildIsland(IReadOnlyList<GzwRegion> regions)
+    public static Embed BuildIsland(IReadOnlyList<GzwRegion> regions, string islandMapUrl)
     {
         var sb = new StringBuilder("Pick a `region` for its map, tasks and keys.\n");
         foreach (var tier in regions.GroupBy(r => r.Tier).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -157,7 +156,7 @@ public static partial class GzwEmbeds
             }
         }
         sb.Append('\n').Append(Credit).Append('\n').Append(MapCredit);
-        return Start("🗺️ Lamang Island", "Lamang Island", sb).WithImageUrl(IslandMapUrl).Build();
+        return Start("🗺️ Lamang Island", "Lamang Island", sb).WithImageUrl(islandMapUrl).Build();
     }
 
     private static void AddRegionFields(EmbedBuilder embed, GzwRegion region, bool includeName)
