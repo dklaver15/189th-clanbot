@@ -129,6 +129,16 @@ public class GzwTests
     }
 
     [Fact]
+    public void Vendor_rank_is_a_pick_list()
+    {
+        var rank = GzwCommandHandler.BuildVendorCommand().Options.Value.Single(o => o.Name == "rank");
+
+        Assert.Equal(new[] { "Rank 1", "Rank 2", "Rank 3", "Rank 4" }, rank.Choices.Select(c => c.Name));
+        Assert.Equal(new long[] { 1, 2, 3, 4 }, rank.Choices.Select(c => Convert.ToInt64(c.Value)));
+        Assert.False(rank.IsRequired);
+    }
+
+    [Fact]
     public void Choices_fit_Discords_limit()
     {
         var choice = GzwCommandHandler.ToChoice(new GzwKey("k", "Key", new string('x', 200)));

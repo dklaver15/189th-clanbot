@@ -22,6 +22,7 @@ public sealed class GzwCommandHandler
 
     private const string NameOption = "name";
     private const string RankOption = "rank";
+    private const int MaxVendorRank = 4;
     private const int MaxChoices = 25;
     private const int MaxSuggestions = 10;
 
@@ -50,15 +51,19 @@ public sealed class GzwCommandHandler
     public static SlashCommandProperties BuildKeyCommand() =>
         Command(KeyCommandName, "Look up what a Gray Zone Warfare key opens", "Key name or location").Build();
 
-    public static SlashCommandProperties BuildVendorCommand() =>
-        Command(VendorCommandName, "Look up a Gray Zone Warfare vendor and what they sell", "Vendor name")
-            .AddOption(new SlashCommandOptionBuilder()
-                .WithName(RankOption)
-                .WithDescription("List the items that unlock at this vendor rank, with prices")
-                .WithType(ApplicationCommandOptionType.Integer)
-                .WithRequired(false)
-                .WithMinValue(1))
+    public static SlashCommandProperties BuildVendorCommand()
+    {
+        var rank = new SlashCommandOptionBuilder()
+            .WithName(RankOption)
+            .WithDescription("List the items that unlock at this vendor rank, with prices")
+            .WithType(ApplicationCommandOptionType.Integer)
+            .WithRequired(false);
+        for (var i = 1; i <= MaxVendorRank; i++) rank.AddChoice($"Rank {i}", i);
+
+        return Command(VendorCommandName, "Look up a Gray Zone Warfare vendor and what they sell", "Vendor name")
+            .AddOption(rank)
             .Build();
+    }
 
     private static SlashCommandBuilder Command(string name, string description, string nameDescription) =>
         new SlashCommandBuilder()
