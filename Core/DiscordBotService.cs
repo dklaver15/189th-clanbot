@@ -61,6 +61,7 @@ public class DiscordBotService : IHostedService
     private readonly UfcCommandHandler _ufcCommandHandler;
     private readonly FinalsCommandHandler _finalsCommandHandler;
     private readonly WardogsGoldCommandHandler _wardogsGoldCommandHandler;
+    private readonly GzwCommandHandler _gzwCommandHandler;
     private readonly SleeperCommandHandler _sleeperCommandHandler;
     private readonly XpCommandHandler _xpCommandHandler;
     private readonly RedsecCommandHandler _redsecCommandHandler;
@@ -154,6 +155,7 @@ public class DiscordBotService : IHostedService
         UfcCommandHandler ufcCommandHandler,
         FinalsCommandHandler finalsCommandHandler,
         WardogsGoldCommandHandler wardogsGoldCommandHandler,
+        GzwCommandHandler gzwCommandHandler,
         SleeperCommandHandler sleeperCommandHandler,
         XpCommandHandler xpCommandHandler,
         RedsecCommandHandler redsecCommandHandler,
@@ -239,6 +241,7 @@ public class DiscordBotService : IHostedService
         _ufcCommandHandler           = ufcCommandHandler;
         _finalsCommandHandler        = finalsCommandHandler;
         _wardogsGoldCommandHandler   = wardogsGoldCommandHandler;
+        _gzwCommandHandler           = gzwCommandHandler;
         _sleeperCommandHandler       = sleeperCommandHandler;
         _xpCommandHandler            = xpCommandHandler;
         _redsecCommandHandler        = redsecCommandHandler;
@@ -330,6 +333,7 @@ public class DiscordBotService : IHostedService
         _ufcCommandHandler.Register(_client);
         _finalsCommandHandler.Register(_client);
         _wardogsGoldCommandHandler.Register(_client);
+        _gzwCommandHandler.Register(_client);
         _sleeperCommandHandler.Register(_client);
         _xpCommandHandler.Register(_client);
         _redsecCommandHandler.Register(_client);
@@ -568,6 +572,12 @@ public class DiscordBotService : IHostedService
                 // BotConfig.WardogsGoldApiKey. NOTE: keep CommandsCommandHandler.BuildCatalog
                 // in sync.
                 WardogsGoldCommandHandler.BuildCommand(),
+
+                // /gzw-*: Gray Zone Warfare lookups. Open to all members; public
+                // replies. NOTE: keep CommandsCommandHandler.BuildCatalog in sync.
+                GzwCommandHandler.BuildTaskCommand(),
+                GzwCommandHandler.BuildKeyCommand(),
+                GzwCommandHandler.BuildVendorCommand(),
 
                 // /sleeper-*: the clan's Sleeper fantasy football league. Open to
                 // all members; public replies for the two read commands, ephemeral

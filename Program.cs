@@ -596,6 +596,12 @@ try
     builder.Services.AddSingleton<WardogsGoldCommandHandler>();
     builder.Services.AddHostedService<WardogsGoldAnnouncer>();
 
+    // ── Gray Zone Warfare lookups ────────────────────────────────────
+    // GzwDataService is the keyless gzw-data.dev client; GzwCommandHandler owns
+    // /gzw-task, /gzw-key and /gzw-vendor.
+    builder.Services.AddSingleton<GzwDataService>();
+    builder.Services.AddSingleton<GzwCommandHandler>();
+
     // ── Sleeper fantasy football ─────────────────────────────────────
     // SleeperApiService is the keyless Sleeper client (one cache shared by every
     // surface); SleeperLinkService holds the Discord/Sleeper mapping in memory;

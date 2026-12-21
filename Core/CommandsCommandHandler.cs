@@ -795,6 +795,12 @@ public class CommandsCommandHandler
                 "Everyone", everyone),
             new("wardogs-gold", "Show today's WARDOGS gold bar price and how it has moved",
                 "Everyone", everyone),
+            new("gzw-task", "Look up a Gray Zone Warfare task",
+                "Everyone", everyone),
+            new("gzw-key", "Look up what a Gray Zone Warfare key opens",
+                "Everyone", everyone),
+            new("gzw-vendor", "Look up a Gray Zone Warfare vendor and what they sell",
+                "Everyone", everyone),
             // list/stats are open to everyone; create needs Create Invite, and
             // assign/info/edit-notes/revoke need InviteManagementMinRank.
             // SyncWithHandlers: InviteCommandHandler.HasInvitePermission
