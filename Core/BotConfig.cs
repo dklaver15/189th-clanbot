@@ -1937,6 +1937,12 @@ public class BotConfig
     /// </summary>
     public ulong GzwChannelId { get; set; } = default;
 
+    /// <summary>
+    /// Posts new tasks, weapons, vendor stock and price changes from the game's
+    /// wiki in <see cref="GzwChannelId"/> (<see cref="Services.GzwFeedService"/>).
+    /// </summary>
+    public bool GzwFeedEnabled { get; set; } = false;
+
     // ─── Satisfactory server ─────────────────────────────────────────
 
     /// <summary>

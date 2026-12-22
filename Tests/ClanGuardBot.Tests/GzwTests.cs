@@ -22,12 +22,13 @@ public class GzwTests
     [Fact]
     public void ParsePage_reads_snake_case_records_and_page_count()
     {
-        var (tasks, pages) = GzwDataService.ParsePage<GzwTask>("""
+        var (tasks, pages, version) = GzwDataService.ParsePage<GzwTask>("""
             {"data":[{"id":"x","name":"X","location":"Ban Pa , Tiger Bay","vendor_rank_required":"Rank 2","task_type":"Contract","image":"https://i"}],
-             "page":1,"perPage":100,"total":272,"totalPages":3}
+             "page":1,"perPage":100,"total":272,"totalPages":3,"dataVersion":"v1"}
             """);
 
         Assert.Equal(3, pages);
+        Assert.Equal("v1", version);
         Assert.Equal(new GzwTask("x", "X", Location: "Ban Pa, Tiger Bay", TaskType: "Contract", VendorRankRequired: "Rank 2"), Assert.Single(tasks));
     }
 
@@ -262,6 +263,19 @@ public class GzwTests
         Assert.Null(await service.GetKeysAsync());
         Assert.Null(await service.GetKeysAsync());
         Assert.Equal(1, down.Calls);
+    }
+
+    [Fact]
+    public async Task Versioned_fetch_refuses_pages_from_another_version()
+    {
+        var http = new StubHttp(url => url.EndsWith("/version")
+            ? """{"data":{"dataVersion":"v2"}}"""
+            : """{"data":[],"totalPages":0,"dataVersion":"v2"}""");
+        var service = new GzwDataService(http, NullLogger<GzwDataService>.Instance);
+
+        Assert.Equal("v2", await service.FetchVersionAsync());
+        Assert.Empty(await service.FetchVersionedAsync<GzwKey>("keys", "v2"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.FetchVersionedAsync<GzwKey>("keys", "v1"));
     }
 
     private sealed class StubHttp(Func<string, string?> answer) : HttpMessageHandler, IHttpClientFactory

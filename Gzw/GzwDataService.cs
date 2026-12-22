@@ -86,7 +86,9 @@ public sealed class GzwDataService
             var wait = RetryAfterFailure;
             try
             {
-                slot.Records = await FetchAllAsync<T>(dataset);
+                var records = await FetchAllAsync<T>(dataset);
+                if (records.Count == 0) throw new InvalidDataException($"{dataset} came back empty");
+                slot.Records = records;
                 wait = MaxAge;
             }
             catch (Exception ex)
@@ -101,40 +103,73 @@ public sealed class GzwDataService
         }
     }
 
-    private async Task<IReadOnlyList<T>> FetchAllAsync<T>(string dataset)
+    /// <summary>The version of the wiki data the API is serving.</summary>
+    public async Task<string> FetchVersionAsync(CancellationToken ct = default)
     {
-        using var http = _httpClientFactory.CreateClient();
-        http.Timeout = TimeSpan.FromSeconds(15);
+        using var http = CreateClient();
+        using var json = JsonDocument.Parse(await GetStringAsync(http, "version", ct));
+        return json.RootElement.GetProperty("data").GetProperty("dataVersion").GetString()
+            ?? throw new JsonException("No dataVersion");
+    }
 
+    /// <summary>
+    /// A whole dataset straight from the API, all of it from <paramref name="version"/>.
+    /// Throws when a page is from another version, which happens for a few minutes
+    /// after an update while the API's own cache catches up.
+    /// </summary>
+    public Task<IReadOnlyList<T>> FetchVersionedAsync<T>(string dataset, string version, CancellationToken ct = default) =>
+        FetchAllAsync<T>(dataset, version, ct);
+
+    /// <summary>Makes the next lookup of each dataset refresh it. The old copy is served meanwhile.</summary>
+    public void ExpireCache()
+    {
+        foreach (var slot in _slots.Values) Interlocked.Exchange(ref slot.NextFetchTicks, 0);
+    }
+
+    private HttpClient CreateClient()
+    {
+        var http = _httpClientFactory.CreateClient();
+        http.Timeout = TimeSpan.FromSeconds(15);
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("ClanGuardBot/1.0");
+        return http;
+    }
+
+    private static async Task<string> GetStringAsync(HttpClient http, string path, CancellationToken ct)
+    {
+        using var resp = await http.GetAsync(BaseUrl + path, ct);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    private async Task<IReadOnlyList<T>> FetchAllAsync<T>(
+        string dataset, string? version = null, CancellationToken ct = default)
+    {
+        using var http = CreateClient();
         var records = new List<T>();
         for (var page = 1; page <= MaxPages; page++)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}{dataset}?page={page}&per_page={PageSize}");
-            req.Headers.UserAgent.ParseAdd("ClanGuardBot/1.0");
-
-            using var resp = await http.SendAsync(req);
-            resp.EnsureSuccessStatusCode();
-
-            var (data, totalPages) = ParsePage<T>(await resp.Content.ReadAsStringAsync());
+            var (data, totalPages, pageVersion) = ParsePage<T>(
+                await GetStringAsync(http, $"{dataset}?page={page}&per_page={PageSize}", ct));
+            if (version is not null && pageVersion != version)
+                throw new InvalidDataException($"{dataset} is at {pageVersion}, expected {version}");
             records.AddRange(data);
             if (data.Count == 0 || page >= totalPages) break;
         }
-
-        if (records.Count == 0) throw new InvalidDataException($"{dataset} came back empty");
         return records;
     }
 
-    internal static (IReadOnlyList<T> Data, int TotalPages) ParsePage<T>(string body)
+    internal static (IReadOnlyList<T> Data, int TotalPages, string? Version) ParsePage<T>(string body)
     {
         // Stray spaces left behind where the wiki had links.
         body = body.Replace(" , ", ", ").Replace(" . ", ". ").Replace(" .\"", ".\"").Replace(" 's ", "'s ");
 
         var page = JsonSerializer.Deserialize<Page<T>>(body, Json)
             ?? throw new JsonException("Empty response");
-        return (page.Data ?? [], page.TotalPages);
+        return (page.Data ?? [], page.TotalPages, page.DataVersion);
     }
 
     private sealed record Page<T>(
         [property: JsonPropertyName("data")] List<T>? Data,
-        [property: JsonPropertyName("totalPages")] int TotalPages = 1);
+        [property: JsonPropertyName("totalPages")] int TotalPages = 1,
+        [property: JsonPropertyName("dataVersion")] string? DataVersion = null);
 }

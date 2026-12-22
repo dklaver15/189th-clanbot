@@ -599,10 +599,12 @@ try
     // ── Gray Zone Warfare lookups and task tracker ───────────────────
     // GzwDataService is the keyless gzw-data.dev client; GzwCommandHandler owns
     // /gzw-task, /gzw-key, /gzw-vendor and /gzw-map; GzwTrackerHandler owns
-    // /gzw-tasks, /gzw-squad-up and their buttons.
+    // /gzw-tasks, /gzw-squad-up and their buttons; GzwFeedService posts what's new
+    // in the wiki data, gated by BotConfig.GzwFeedEnabled.
     builder.Services.AddSingleton<GzwDataService>();
     builder.Services.AddSingleton<GzwCommandHandler>();
     builder.Services.AddSingleton<GzwTrackerHandler>();
+    builder.Services.AddHostedService<GzwFeedService>();
 
     // ── Sleeper fantasy football ─────────────────────────────────────
     // SleeperApiService is the keyless Sleeper client (one cache shared by every
