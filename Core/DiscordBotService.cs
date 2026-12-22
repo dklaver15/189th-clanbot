@@ -63,6 +63,7 @@ public class DiscordBotService : IHostedService
     private readonly WardogsGoldCommandHandler _wardogsGoldCommandHandler;
     private readonly GzwCommandHandler _gzwCommandHandler;
     private readonly GzwTrackerHandler _gzwTrackerHandler;
+    private readonly GzwHideoutHandler _gzwHideoutHandler;
     private readonly SleeperCommandHandler _sleeperCommandHandler;
     private readonly XpCommandHandler _xpCommandHandler;
     private readonly RedsecCommandHandler _redsecCommandHandler;
@@ -158,6 +159,7 @@ public class DiscordBotService : IHostedService
         WardogsGoldCommandHandler wardogsGoldCommandHandler,
         GzwCommandHandler gzwCommandHandler,
         GzwTrackerHandler gzwTrackerHandler,
+        GzwHideoutHandler gzwHideoutHandler,
         SleeperCommandHandler sleeperCommandHandler,
         XpCommandHandler xpCommandHandler,
         RedsecCommandHandler redsecCommandHandler,
@@ -245,6 +247,7 @@ public class DiscordBotService : IHostedService
         _wardogsGoldCommandHandler   = wardogsGoldCommandHandler;
         _gzwCommandHandler           = gzwCommandHandler;
         _gzwTrackerHandler           = gzwTrackerHandler;
+        _gzwHideoutHandler           = gzwHideoutHandler;
         _sleeperCommandHandler       = sleeperCommandHandler;
         _xpCommandHandler            = xpCommandHandler;
         _redsecCommandHandler        = redsecCommandHandler;
@@ -338,6 +341,7 @@ public class DiscordBotService : IHostedService
         _wardogsGoldCommandHandler.Register(_client);
         _gzwCommandHandler.Register(_client);
         _gzwTrackerHandler.Register(_client);
+        _gzwHideoutHandler.Register(_client);
         _sleeperCommandHandler.Register(_client);
         _xpCommandHandler.Register(_client);
         _redsecCommandHandler.Register(_client);
@@ -577,15 +581,17 @@ public class DiscordBotService : IHostedService
                 // in sync.
                 WardogsGoldCommandHandler.BuildCommand(),
 
-                // /gzw-*: Gray Zone Warfare lookups and task tracker. Open to all
-                // members; public replies, except /gzw-tasks. NOTE: keep
-                // CommandsCommandHandler.BuildCatalog in sync.
+                // /gzw-*: Gray Zone Warfare lookups, task tracker and hideout planner.
+                // Open to all members; public replies, except a member's own lists.
+                // NOTE: keep CommandsCommandHandler.BuildCatalog in sync.
                 GzwCommandHandler.BuildTaskCommand(),
                 GzwCommandHandler.BuildKeyCommand(),
                 GzwCommandHandler.BuildVendorCommand(),
                 GzwCommandHandler.BuildMapCommand(),
                 GzwTrackerHandler.BuildListCommand(),
                 GzwTrackerHandler.BuildSquadCommand(),
+                GzwHideoutHandler.BuildHideoutCommand(),
+                GzwHideoutHandler.BuildMaterialsCommand(),
 
                 // /sleeper-*: the clan's Sleeper fantasy football league. Open to
                 // all members; public replies for the two read commands, ephemeral

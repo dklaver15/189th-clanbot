@@ -46,6 +46,20 @@ public class GzwSquadMember
     public ulong UserId { get; set; }
 }
 
+/// <summary>A hideout upgrade a member plans to build. Removed once it's built.</summary>
+public class GzwHideoutPlan
+{
+    public int Id { get; set; }
+    public ulong GuildId { get; set; }
+    public ulong UserId { get; set; }
+
+    /// <summary>The upgrade's id in the GZW Data API.</summary>
+    public string UpgradeId { get; set; } = string.Empty;
+
+    /// <summary>Title when it was planned, in case the wiki later renames or drops it.</summary>
+    public string UpgradeTitle { get; set; } = string.Empty;
+}
+
 /// <summary>A member who doesn't want squad post pings. No row means pings are on.</summary>
 public class GzwPingOptOut
 {

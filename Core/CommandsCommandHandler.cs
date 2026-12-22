@@ -807,6 +807,10 @@ public class CommandsCommandHandler
                 "Everyone", everyone),
             new("gzw-squad-up", "Find clan members for a Gray Zone Warfare task",
                 "Everyone", everyone),
+            new("gzw-hideout", "Plan your Gray Zone Warfare hideout upgrades and what they need",
+                "Everyone", everyone),
+            new("gzw-materials", "See who in the clan needs a Gray Zone Warfare hideout material",
+                "Everyone", everyone),
             // list/stats are open to everyone; create needs Create Invite, and
             // assign/info/edit-notes/revoke need InviteManagementMinRank.
             // SyncWithHandlers: InviteCommandHandler.HasInvitePermission

@@ -596,14 +596,16 @@ try
     builder.Services.AddSingleton<WardogsGoldCommandHandler>();
     builder.Services.AddHostedService<WardogsGoldAnnouncer>();
 
-    // ── Gray Zone Warfare lookups and task tracker ───────────────────
+    // ── Gray Zone Warfare ────────────────────────────────────────────
     // GzwDataService is the keyless gzw-data.dev client; GzwCommandHandler owns
     // /gzw-task, /gzw-key, /gzw-vendor and /gzw-map; GzwTrackerHandler owns
-    // /gzw-tasks, /gzw-squad-up and their buttons; GzwFeedService posts what's new
-    // in the wiki data, gated by BotConfig.GzwFeedEnabled.
+    // /gzw-tasks, /gzw-squad-up and their buttons; GzwHideoutHandler owns /gzw-hideout
+    // and /gzw-materials; GzwFeedService posts what's new in the wiki data, gated by
+    // BotConfig.GzwFeedEnabled.
     builder.Services.AddSingleton<GzwDataService>();
     builder.Services.AddSingleton<GzwCommandHandler>();
     builder.Services.AddSingleton<GzwTrackerHandler>();
+    builder.Services.AddSingleton<GzwHideoutHandler>();
     builder.Services.AddHostedService<GzwFeedService>();
 
     // ── Sleeper fantasy football ─────────────────────────────────────

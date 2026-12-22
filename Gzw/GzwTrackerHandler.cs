@@ -20,7 +20,7 @@ namespace ClanGuardBot.Handlers;
 /// who need that task, once. A join pings the leader, and filling the squad pings
 /// all of it. Members can turn every one of these pings off in /gzw-tasks.
 /// </summary>
-public sealed class GzwTrackerHandler
+public sealed class GzwTrackerHandler : GzwInteractionHandler
 {
     public const string ListCommandName = "gzw-tasks";
     public const string SquadCommandName = "gzw-squad-up";
@@ -28,28 +28,14 @@ public sealed class GzwTrackerHandler
     private const string MemberOption = "member";
     private const string TaskOption = "task";
     private const int MaxPings = 50;
-    private const string StillLoading = "The Gray Zone Warfare data isn't available right now. Try again in a minute.";
-
-    // Leaves time to answer inside Discord's 3 seconds.
-    private static readonly TimeSpan DataWait = TimeSpan.FromSeconds(2);
-
-    private readonly GzwDataService _data;
-    private readonly IServiceScopeFactory _scopes;
-    private readonly BotConfig _config;
-    private readonly ILogger<GzwTrackerHandler> _logger;
-    private readonly SemaphoreSlim _gate = new(1, 1);
-
     // Joins already announced, by squad and member, so leaving and rejoining
     // doesn't ping again. Member 0 stands for the squad filling up.
     private readonly HashSet<(int SquadId, ulong UserId)> _announced = new();
 
     public GzwTrackerHandler(
         GzwDataService data, IServiceScopeFactory scopes, IOptions<BotConfig> config, ILogger<GzwTrackerHandler> logger)
+        : base(data, scopes, config, logger)
     {
-        _data = data;
-        _scopes = scopes;
-        _config = config.Value;
-        _logger = logger;
     }
 
     public void Register(DiscordSocketClient client)
@@ -83,39 +69,13 @@ public sealed class GzwTrackerHandler
                 .WithAutocomplete(true))
             .Build();
 
-    private Task Run<T>(T interaction, bool ours, Func<T, SocketGuildUser, Task> handle) where T : SocketInteraction
-    {
-        if (ours) _ = Task.Run(() => HandleAsync(interaction, handle));
-        return Task.CompletedTask;
-    }
-
-    private async Task HandleAsync<T>(T interaction, Func<T, SocketGuildUser, Task> handle) where T : SocketInteraction
-    {
-        try
-        {
-            if (interaction.User is SocketGuildUser user) await handle(interaction, user);
-            else await TellAsync(interaction, "This only works in the server.");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "GZW tracker interaction failed");
-            try { await TellAsync(interaction, "Something went wrong with that. Try again in a bit."); }
-            catch { /* interaction expired */ }
-        }
-    }
-
-    private static Task TellAsync(SocketInteraction interaction, string text) =>
-        interaction.HasResponded
-            ? interaction.FollowupAsync(text, ephemeral: true, allowedMentions: AllowedMentions.None)
-            : interaction.RespondAsync(text, ephemeral: true, allowedMentions: AllowedMentions.None);
-
     // ─── Commands ────────────────────────────────────────────────────────────
 
     private async Task OnCommandAsync(SocketSlashCommand command, SocketGuildUser user)
     {
-        if (!await GzwChannel.CheckAsync(command, _config)) return;
+        if (!await GzwChannel.CheckAsync(command, Config)) return;
 
-        if (await LoadAsync(_data.GetTasksAsync()) is not { } tasks)
+        if (await LoadAsync(Data.GetTasksAsync()) is not { } tasks)
         {
             await TellAsync(command, StillLoading);
             return;
@@ -147,10 +107,10 @@ public sealed class GzwTrackerHandler
         SocketGuildUser viewer, IUser member, IReadOnlyList<GzwTask> tasks)
     {
         var guild = viewer.Guild;
-        var regions = await LoadAsync(_data.GetRegionsAsync()) ?? [];
+        var regions = await LoadAsync(Data.GetRegionsAsync()) ?? [];
         var needed = await NeededByMembersAsync(guild);
 
-        using var scope = _scopes.CreateScope();
+        using var scope = Scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
         var marked = await GzwTrackerStore.ForMemberAsync(db, guild.Id, member.Id);
 
@@ -183,7 +143,7 @@ public sealed class GzwTrackerHandler
                 return;
         }
 
-        if (await LoadAsync(_data.GetTasksAsync()) is not { } tasks)
+        if (await LoadAsync(Data.GetTasksAsync()) is not { } tasks)
         {
             await TellAsync(button, StillLoading);
             return;
@@ -246,7 +206,7 @@ public sealed class GzwTrackerHandler
 
     private async Task RefreshListAsync(SocketMessageComponent component, SocketGuildUser user)
     {
-        var (embed, components) = await BuildListAsync(user, user, await LoadAsync(_data.GetTasksAsync()) ?? []);
+        var (embed, components) = await BuildListAsync(user, user, await LoadAsync(Data.GetTasksAsync()) ?? []);
         await component.UpdateAsync(m => { m.Embed = embed; m.Components = components; });
     }
 
@@ -255,13 +215,13 @@ public sealed class GzwTrackerHandler
     private async Task StartSquadAsync(SocketInteraction interaction, SocketGuildUser user, GzwTask task)
     {
         var guild = user.Guild;
-        var regions = await LoadAsync(_data.GetRegionsAsync()) ?? [];
+        var regions = await LoadAsync(Data.GetRegionsAsync()) ?? [];
         var needed = await NeededByMembersAsync(guild);
 
-        await _gate.WaitAsync();
+        await Gate.WaitAsync();
         try
         {
-            using var scope = _scopes.CreateScope();
+            using var scope = Scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
             var now = DateTime.UtcNow;
 
@@ -303,19 +263,19 @@ public sealed class GzwTrackerHandler
         }
         finally
         {
-            _gate.Release();
+            Gate.Release();
         }
     }
 
     private async Task UpdateSquadAsync(SocketMessageComponent button, SocketGuildUser user, string action, int squadId)
     {
-        var tasks = await LoadAsync(_data.GetTasksAsync()) ?? [];
-        var regions = await LoadAsync(_data.GetRegionsAsync()) ?? [];
+        var tasks = await LoadAsync(Data.GetTasksAsync()) ?? [];
+        var regions = await LoadAsync(Data.GetRegionsAsync()) ?? [];
 
-        await _gate.WaitAsync();
+        await Gate.WaitAsync();
         try
         {
-            using var scope = _scopes.CreateScope();
+            using var scope = Scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
             var now = DateTime.UtcNow;
 
@@ -374,7 +334,7 @@ public sealed class GzwTrackerHandler
         }
         finally
         {
-            _gate.Release();
+            Gate.Release();
         }
     }
 
@@ -395,7 +355,7 @@ public sealed class GzwTrackerHandler
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Couldn't announce a join to GZW squad {SquadId}", squad.Id);
+            Logger.LogWarning(ex, "Couldn't announce a join to GZW squad {SquadId}", squad.Id);
         }
     }
 
@@ -404,39 +364,16 @@ public sealed class GzwTrackerHandler
     /// <summary>Needed tasks of everyone still in the server.</summary>
     private async Task<List<GzwMemberTask>> NeededByMembersAsync(SocketGuild guild)
     {
-        using var scope = _scopes.CreateScope();
+        using var scope = Scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<BotDbContext>();
         return (await GzwTrackerStore.NeededAsync(db, guild.Id))
             .Where(n => guild.GetUser(n.UserId) is not null).ToList();
     }
 
-    private Task WriteAsync(Func<BotDbContext, Task> write) =>
-        WriteAsync(async db => { await write(db); return true; });
-
-    private async Task<T> WriteAsync<T>(Func<BotDbContext, Task<T>> write)
-    {
-        await _gate.WaitAsync();
-        try
-        {
-            using var scope = _scopes.CreateScope();
-            return await write(scope.ServiceProvider.GetRequiredService<BotDbContext>());
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    private static async Task<IReadOnlyList<T>?> LoadAsync<T>(Task<IReadOnlyList<T>?> load)
-    {
-        try { return await load.WaitAsync(DataWait); }
-        catch (TimeoutException) { return null; }
-    }
-
     private Task OnAutocompleteAsync(SocketAutocompleteInteraction interaction)
     {
         if (interaction.Data.CommandName == SquadCommandName)
-            _ = Task.Run(() => GzwCommandHandler.AnswerAsync(interaction, _data.GetTasksAsync(), _logger));
+            _ = Task.Run(() => GzwCommandHandler.AnswerAsync(interaction, Data.GetTasksAsync(), Logger));
         return Task.CompletedTask;
     }
 }

@@ -85,6 +85,7 @@ public class BotDbContext : DbContext
     public DbSet<GzwSquad>             GzwSquads             => Set<GzwSquad>();
     public DbSet<GzwSquadMember>       GzwSquadMembers       => Set<GzwSquadMember>();
     public DbSet<GzwPingOptOut>        GzwPingOptOuts        => Set<GzwPingOptOut>();
+    public DbSet<GzwHideoutPlan>       GzwHideoutPlans       => Set<GzwHideoutPlan>();
 
     public BotDbContext(DbContextOptions<BotDbContext> options) : base(options) { }
 
@@ -794,6 +795,11 @@ public class BotDbContext : DbContext
         modelBuilder.Entity<GzwSquadMember>(e =>
         {
             e.HasIndex(m => new { m.GzwSquadId, m.UserId }).IsUnique();
+        });
+
+        modelBuilder.Entity<GzwHideoutPlan>(e =>
+        {
+            e.HasIndex(p => new { p.GuildId, p.UserId, p.UpgradeId }).IsUnique();
         });
 
         modelBuilder.Entity<GzwPingOptOut>(e =>

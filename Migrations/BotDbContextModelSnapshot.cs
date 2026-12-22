@@ -853,6 +853,34 @@ namespace ClanGuardBot.Migrations
                     b.ToTable("GuestReminders");
                 });
 
+            modelBuilder.Entity("ClanGuardBot.Models.GzwHideoutPlan", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<ulong>("GuildId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UpgradeId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpgradeTitle")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<ulong>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuildId", "UserId", "UpgradeId")
+                        .IsUnique();
+
+                    b.ToTable("GzwHideoutPlans");
+                });
+
             modelBuilder.Entity("ClanGuardBot.Models.GzwMemberTask", b =>
                 {
                     b.Property<int>("Id")
